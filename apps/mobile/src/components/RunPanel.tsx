@@ -10,7 +10,7 @@ import { c, font, radius, shadow } from '@/theme';
 export function RunPanel({ sessionId, me, participants, now }: {
   sessionId: string; me: LiveParticipant; participants: LiveParticipant[]; now: number;
 }) {
-  const { start, end } = useStartedAt(sessionId, me.user_id, me.status);
+  const { start, end } = useStartedAt(sessionId, me.user_id, me.status, me);
   const live = tracker.stats.snapshot(now);
   const until = end ? Date.parse(end) : now;
   const elapsedS = start ? (until - Date.parse(start)) / 1000 : live.movingS;

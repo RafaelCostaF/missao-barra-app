@@ -22,19 +22,22 @@ const eta = (s: number | null) => (s == null ? '' : s < 60 ? '<1 min' : about(s)
  * Modo corrida (padrão): próximo ponto em cima; embaixo pace/distância/tempo, com "Mais dados" para o resto.
  * Modo percurso: só o mapa (trajeto, pontos, distâncias e participantes).
  */
-export function RunnerView({ sessionId, me, participants, checkpoints, now, route, notices }: {
+export function RunnerView({ sessionId, me, participants, checkpoints, now, route, notices, onFinish }: {
   sessionId: string; me: LiveParticipant; participants: LiveParticipant[]; checkpoints: Checkpoint[]; now: number;
   route: RouteLine | null | undefined;
+  /** Abre a confirmação de Finalizar (usado pelo aviso de chegada). */
+  onFinish?: () => void;
   /** Avisos curtos (ex.: "Ana pediu ajuda"). */
   notices: string[];
 }) {
-  const { start } = useStartedAt(sessionId, me.user_id, me.status);
+  const { start } = useStartedAt(sessionId, me.user_id, me.status, me);
   const live = tracker.stats.snapshot(now);
   const path = useStreetPath(route, checkpoints);
   const heading = useHeading();
   const [device, setDevice] = useState<Point | null>(null);
   const [mode, setMode] = useState<RunnerMode>('race');
   const [more, setMore] = useState(false);
+  const [arrivalDismissed, setArrivalDismissed] = useState(false);
   const [top, setTop] = useState(90);
   const [bottom, setBottom] = useState(100);
   const overview = mode === 'overview';
@@ -57,6 +60,16 @@ export function RunnerView({ sessionId, me, participants, checkpoints, now, rout
   const others = participants
     .filter((p) => p.user_id !== me.user_id && p.last_lat != null && getSignalState(p as never, now) === 'tracking')
     .map((p) => ({ id: p.user_id, name: p.display_name, lat: p.last_lat!, lng: p.last_lng! }));
+  // Distância: a do servidor ou a deste aparelho (iniciou sem internet → servidor ainda em 0).
+  const covered = Math.max(me.distance_m, live.distanceM ?? 0);
+  // Chegou: perto do último ponto E já percorreu ao menos metade (circular: a largada também é a chegada).
+  const lastCp = sorted.at(-1);
+  const total = lastCp && sorted.length > 1 ? lastCp.km - sorted[0].km : 0;
+  const arrived = !arrivalDismissed && !!onFinish && where.onRoute && where.kmNow != null && !!lastCp && total > 0
+    && lastCp.km - where.kmNow <= 0.15 && covered / 1000 >= total * 0.5;
+  // GPS calado há muito tempo com o app aberto: localização desligada, permissão revogada, sem céu aberto.
+  const quietSince = live.lastFixAt ? Date.parse(live.lastFixAt) : start ? Date.parse(start) : null;
+  const gpsQuietMin = quietSince ? Math.floor((now - quietSince) / 60_000) : 0;
   const speed = live.speedKmh ? live.speedKmh.toFixed(1).replace('.', ',') : '—';
 
   return (
@@ -88,6 +101,26 @@ export function RunnerView({ sessionId, me, participants, checkpoints, now, rout
                 )}
               </View>
             </View>
+            {arrived && (
+              <View style={st.arrival}>
+                <Text style={st.arrivalTitle}>Chegou! 🎉</Text>
+                <Text style={st.arrivalText}>Finalize para registrar seu horário de chegada.</Text>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <Pressable onPress={onFinish} style={[st.arrivalBtn, { backgroundColor: c.white }]} accessibilityRole="button">
+                    <Text style={[st.arrivalBtnText, { color: c.ok }]}>FINALIZAR</Text>
+                  </Pressable>
+                  <Pressable onPress={() => setArrivalDismissed(true)} style={st.arrivalBtn} accessibilityRole="button">
+                    <Text style={st.arrivalBtnText}>AINDA NÃO</Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+            {gpsQuietMin >= 5 && (
+              <View style={[st.notice, { backgroundColor: c.warn }]}>
+                <Ionicons name="navigate-circle" size={14} color={c.white} />
+                <Text style={st.noticeText} numberOfLines={2}>Sem posição do GPS há {gpsQuietMin} min. Se estiver em movimento, confira se a Localização está ligada.</Text>
+              </View>
+            )}
             {notices.map((n) => (
               <View key={n} style={st.notice}>
                 <Ionicons name="alert-circle" size={14} color={c.white} />
@@ -104,7 +137,7 @@ export function RunnerView({ sessionId, me, participants, checkpoints, now, rout
             </Pressable>
             <View style={st.row}>
               <Metric big label={live.currentPaceS ? 'Pace atual' : 'Pace médio'} value={fmtPace(live.currentPaceS ?? avgPace)} unit="/km" />
-              <Metric big label="Distância" value={kmBR(me.distance_m, me.distance_m < 10_000 ? 2 : 1)} unit="km" />
+              <Metric big label="Distância" value={kmBR(covered, covered < 10_000 ? 2 : 1)} unit="km" />
               <Metric big label="Tempo" value={fmtClock(elapsedS)} />
             </View>
             {more && (
@@ -154,6 +187,11 @@ function Metric({ label, value, unit, big }: { label: string; value: string; uni
 }
 
 const st = StyleSheet.create({
+  arrival: { backgroundColor: c.ok, borderRadius: 14, padding: 14, gap: 8, marginTop: 8, ...shadow },
+  arrivalTitle: { fontFamily: font.display, fontSize: 18, color: c.white },
+  arrivalText: { fontFamily: font.body, fontSize: 13.5, color: c.white },
+  arrivalBtn: { flex: 1, height: 44, borderRadius: 10, borderWidth: 1.5, borderColor: c.white, alignItems: 'center', justifyContent: 'center' },
+  arrivalBtnText: { fontFamily: font.bold, fontSize: 13, color: c.white, letterSpacing: 0.6 },
   topWrap: { position: 'absolute', top: 0, left: 0, right: 88, padding: 12, paddingRight: 0, gap: 6 },
   banner: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.charcoal, borderRadius: 16, padding: 12, ...shadow, shadowOpacity: 0.25 },
   bannerIcon: { width: 44, height: 44, borderRadius: 12, backgroundColor: c.orangeDark, alignItems: 'center', justifyContent: 'center' },

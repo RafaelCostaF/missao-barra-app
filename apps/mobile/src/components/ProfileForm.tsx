@@ -1,10 +1,10 @@
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { formatPhoneBR, isPhoneBR, maskPhoneBR, profileMissing, toE164BR, type Contact } from '@mb/core';
 import { Body, Button, FadeIn, Input, Screen, Title } from '@/components/ui';
-import { api, logger } from '@/lib/services';
+import { api, logger, tracker } from '@/lib/services';
 import { pickPhoto } from '@/lib/photo';
 import { StravaCard } from '@/components/Strava';
 import { c, radius, shadow } from '@/theme';
@@ -15,6 +15,19 @@ const EMPTY = { name: '', phone: '', registration_number: '', emergency_name: ''
  * Cadastro: foto e celular são obrigatórios para iniciar evento oficial.
  * Visível só para a pessoa e para a organização. `onSaved`: quando aberto a partir de um evento (volta ao salvar).
  */
+/** Sair da conta no meio do percurso deixaria o GPS ligado sem conta (e a organização veria "sem sinal"). */
+async function signOutSafely() {
+  const local = await tracker.local();
+  if (local.sessionId) {
+    Alert.alert('Você está em um percurso', 'Finalize o percurso antes de sair da conta.', [
+      { text: 'Ok', style: 'cancel' },
+      { text: 'Abrir percurso', onPress: () => router.push(`/session/${local.sessionId}`) },
+    ]);
+    return;
+  }
+  await api.signOut();
+}
+
 export function ProfileForm({ onSaved }: { onSaved?: () => void }) {
   const [f, setF] = useState(EMPTY);
   const [contact, setContact] = useState<Contact | null>(null);
@@ -129,7 +142,7 @@ export function ProfileForm({ onSaved }: { onSaved?: () => void }) {
           <Button icon="save-outline" haptic="light" label="Salvar" busy={busy === 'save'} onPress={save} />
           <Body muted small>Seus dados são vistos só por você e pela organização, trafegam criptografados (HTTPS) e ficam armazenados criptografados.</Body>
           {!onSaved && <FadeIn index={4}><StravaCard /></FadeIn>}
-          {!onSaved && <Button icon="log-out-outline" variant="secondary" label="Sair da conta" onPress={() => void api.signOut()} />}
+          {!onSaved && <Button icon="log-out-outline" variant="secondary" label="Sair da conta" onPress={() => void signOutSafely()} />}
         </ScrollView>
       </KeyboardAvoidingView>
     </Screen>

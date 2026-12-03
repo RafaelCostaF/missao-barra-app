@@ -6,7 +6,7 @@ import { walk } from './gps-sim';
 function setup(opts: { permission?: PermissionResult; minIntervalMs?: number } = {}) {
   let online = true;
   let clock = 0;
-  const server = { fixes: [] as Fix[], distance: 0, tracking: new Set<string>(), finished: new Set<string>() };
+  const server = { fixes: [] as Fix[], distance: 0, tracking: new Set<string>(), finished: new Set<string>(), live: true, startedAt: new Map<string, string>(), finishedAt: new Map<string, string>() };
   const logs: LogEntry[] = [];
   const offline = () => Promise.reject(new TypeError('Network request failed'));
 
@@ -30,12 +30,15 @@ function setup(opts: { permission?: PermissionResult; minIntervalMs?: number } =
   const queue = createPositionQueue(memoryStore(), push, logger, () => clock, { minIntervalMs: opts.minIntervalMs });
   const location = { requestPermission: vi.fn(async () => opts.permission ?? 'granted'), start: vi.fn(async () => {}), stop: vi.fn(async () => {}) };
   const api = {
-    startTracking: vi.fn(async (id: string) => {
+    startTracking: vi.fn(async (id: string, at?: string) => {
       if (!online) return offline();
+      if (!server.live) throw new Error('session is not live');
       server.tracking.add(id);
+      if (at && !server.startedAt.has(id)) server.startedAt.set(id, at);
     }),
-    finish: vi.fn(async (id: string) => {
+    finish: vi.fn(async (id: string, at?: string) => {
       if (!online) return offline();
+      if (at && !server.finishedAt.has(id)) server.finishedAt.set(id, at);
       server.tracking.delete(id);
       server.finished.add(id);
     }),
@@ -116,11 +119,107 @@ describe('rastreamento', () => {
     expect(t.logs.map((l) => l.event)).toContain('session.end');
   });
 
-  it('falha ao iniciar (offline) não deixa o GPS ligado', async () => {
-    t.setOnline(false);
-    await t.tracker.start('ev1');
-    expect(t.tracker.state).toBe('error');
+  it('evento não iniciado/encerrado: recusa, não liga o GPS e guarda o motivo', async () => {
+    t.server.live = false;
+    expect(await t.tracker.start('ev1')).toBe('error');
     expect(t.location.start).not.toHaveBeenCalled();
+    expect(t.tracker.startError).toMatch(/not live/);
+    expect(await t.queue.activeSession()).toBeNull();
+  });
+});
+
+describe('largada com rede ruim', () => {
+  it('sem internet: grava já; ao voltar a rede confirma o início com a hora do toque, depois as posições', async () => {
+    const t = setup();
+    t.advance(1_000_000);
+    t.setOnline(false);
+    expect(await t.tracker.start('ev')).toBe('tracking');
+    expect(t.location.start).toHaveBeenCalled();
+    const tapped = new Date(1_000_000).toISOString();
+    const fixes = walk({ seconds: 300, everyS: 20 });
+    for (const f of fixes) { await t.tracker.onFixes([f]); t.advance(20_000); }
+    expect(t.server.fixes).toHaveLength(0);
+    expect((await t.tracker.local()).startConfirmed).toBe(false);
+    t.setOnline(true);
+    await t.tracker.onConnectivity(true);
+    expect(t.server.startedAt.get('ev')).toBe(tapped); // hora do toque, não a do envio
+    expect(t.server.fixes).toHaveLength(fixes.length);
+  });
+
+  it('iniciou offline e o evento foi encerrado antes de conectar: para o GPS e explica', async () => {
+    const t = setup();
+    t.setOnline(false);
+    await t.tracker.start('ev');
+    t.server.live = false;
+    t.setOnline(true);
+    await t.tracker.onFixes(walk({ seconds: 20 }));
+    expect(t.tracker.state).toBe('error');
+    expect(t.tracker.startError).toMatch(/not live/);
+    expect(t.location.stop).toHaveBeenCalled();
+    expect(await t.queue.activeSession()).toBeNull();
+  });
+
+  it('toque duplo em Iniciar: uma só largada', async () => {
+    const t = setup();
+    await Promise.all([t.tracker.start('ev'), t.tracker.start('ev')]);
+    expect(t.api.startTracking).toHaveBeenCalledTimes(1);
+    expect(t.location.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('iniciou e finalizou sem internet: tudo chega depois, na ordem certa e com as horas dos toques', async () => {
+    const t = setup();
+    t.setOnline(false);
+    await t.tracker.start('ev');
+    await t.tracker.onFixes(walk({ seconds: 60, everyS: 20 }));
+    t.advance(60_000);
+    await expect(t.tracker.finish()).rejects.toThrow(/offline/);
+    const tappedEnd = new Date(60_000).toISOString();
+    t.advance(600_000); // 10 min depois, com sinal
+    t.setOnline(true);
+    await t.tracker.finish();
+    expect(t.server.startedAt.get('ev')).toBe(new Date(0).toISOString());
+    expect(t.server.finishedAt.get('ev')).toBe(tappedEnd);
+    expect(t.server.fixes.length).toBeGreaterThan(0);
+  });
+});
+
+describe('chegada', () => {
+  it('finalizou sem internet: conclui sozinho quando a rede volta', async () => {
+    const t = setup();
+    await t.tracker.start('ev');
+    t.setOnline(false);
+    await expect(t.tracker.finish()).rejects.toThrow(/offline/);
+    t.setOnline(true);
+    await t.tracker.onConnectivity(true);
+    expect(t.server.finished.has('ev')).toBe(true);
+    expect(t.tracker.state).toBe('finished');
+  });
+
+  it('toque duplo em Finalizar: um só aviso ao servidor', async () => {
+    const t = setup();
+    await t.tracker.start('ev');
+    await Promise.all([t.tracker.finish(), t.tracker.finish()]);
+    expect(t.api.finish).toHaveBeenCalledTimes(1);
+  });
+
+  it('posições atrasadas do SO depois de Finalizar (mesmo sem internet) são ignoradas', async () => {
+    const t = setup();
+    await t.tracker.start('ev');
+    await t.tracker.onFixes(walk({ seconds: 20 }));
+    t.setOnline(false);
+    await expect(t.tracker.finish()).rejects.toThrow(/offline/);
+    const pending = (await t.queue.state()).pending;
+    await t.tracker.onFixes(walk({ seconds: 60 })); // entregues pelo Android depois do toque
+    expect((await t.queue.state()).pending).toBe(pending);
+  });
+
+  it('não finaliza com posições presas na fila (o servidor recusaria depois)', async () => {
+    const t = setup();
+    await t.tracker.start('ev');
+    t.setOnline(false);
+    await t.tracker.onFixes(walk({ seconds: 60, everyS: 20 }));
+    await expect(t.tracker.finish()).rejects.toThrow(/offline/);
+    expect(t.server.finished.has('ev')).toBe(false);
   });
 });
 

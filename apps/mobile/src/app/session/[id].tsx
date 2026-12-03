@@ -3,7 +3,9 @@ import { Alert, Animated, Easing, Linking, Platform, Pressable, ScrollView, Styl
 import * as Haptics from 'expo-haptics';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { getSignalState, lineToPoints, profileMissing, type TrackerState } from '@mb/core';
+import { getSignalState, lineToPoints, OfflineError, profileMissing, type LiveParticipant, type TrackerState } from '@mb/core';
+import * as Location from 'expo-location';
+import { useMe } from '@/hooks/useMe';
 import { Body, Button, FadeIn, Screen, StatusDot } from '@/components/ui';
 import { c, font, radius, shadow } from '@/theme';
 import { LiveMap } from '@/components/LiveMap';
@@ -21,7 +23,8 @@ export default function SessionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { session, participants, checkpoints, alerts, reload } = useLiveSession(id);
   const now = useNow(5_000); // métricas do corredor atualizam a cada 5 s
-  const [me, setMe] = useState('');
+  const me = useMe();
+  const [local, setLocal] = useState<Awaited<ReturnType<typeof tracker.local>>>({ sessionId: null });
   const [consent, setConsent] = useState(false);
   const [trackerState, setTrackerState] = useState<TrackerState>(tracker.state);
   const [busy, setBusy] = useState(false);
@@ -29,7 +32,8 @@ export default function SessionScreen() {
   const [showMap, setShowMap] = useState<boolean | null>(null);
   const [holdHint, setHoldHint] = useState(false);
 
-  useEffect(() => void api.me().then(setMe), []);
+  // Percurso gravado NESTE aparelho (pode estar à frente do servidor quando falta internet).
+  useEffect(() => void tracker.local().then(setLocal), [trackerState, now]);
   // Ao voltar do Perfil, o lembrete some sem recarregar a tela.
   useFocusEffect(useCallback(() => void api.myContact().then((ct) => setMissing(profileMissing(ct))).catch(() => undefined), []));
   useEffect(() => tracker.subscribe(setTrackerState), []);
@@ -38,11 +42,18 @@ export default function SessionScreen() {
     return () => void (logContext.session_id = undefined);
   }, [id]);
 
+  const here = local.sessionId === id;
+  const pendingFinish = here && !!local.finishedAt; // finalizou aqui, falta avisar o servidor (sem internet)
+  const localTracking = here && !local.finishedAt;
   // Reaberto durante o percurso (app fechado pelo SO, reinício, recarga): religa o GPS deste aparelho.
   const serverTracking = participants.some((p) => p.user_id === me && p.status === 'tracking');
   useEffect(() => {
-    if (serverTracking) void tracker.resume(id);
-  }, [serverTracking, id]);
+    if ((serverTracking || localTracking) && !pendingFinish) void tracker.resume(id);
+  }, [serverTracking, localTracking, pendingFinish, id]);
+  // Finalização pendente: tenta concluir ao abrir a tela (a rede também dispara sozinha).
+  useEffect(() => {
+    if (pendingFinish) void tracker.finish(id).then(() => reload()).catch(() => undefined);
+  }, [pendingFinish, id, reload]);
 
   if (!session) return <Screen><Body muted>Carregando percurso…</Body></Screen>;
 
@@ -50,7 +61,12 @@ export default function SessionScreen() {
   const official = session.kind === 'official';
   const isOwner = session.owner_id === me;
   const signal = mine ? getSignalState(mine as never, now) : 'not_started';
-  const tracking = mine?.status === 'tracking';
+  const tracking = !pendingFinish && (mine?.status === 'tracking' || (localTracking && trackerState === 'tracking'));
+  // Iniciou sem internet: o servidor ainda não sabe; a tela usa os dados do aparelho.
+  const meRow: LiveParticipant = mine?.status === 'tracking' ? mine : {
+    session_id: id, user_id: me, display_name: mine?.display_name ?? 'Você', sharing: true, distance_m: mine?.distance_m ?? 0,
+    last_at: null, last_lat: null, last_lng: null, ...mine, status: 'tracking', started_at: local.startedAt ?? mine?.started_at,
+  };
   const others = participants.filter((p) => p.user_id !== me && ['accepted', 'tracking', 'finished'].includes(p.status));
   const openAlerts = alerts.filter((a) => !a.resolved_at);
   // Mapa geral aberto por padrão fora do percurso (correndo, o painel mostra o mapa de corredor).
@@ -59,14 +75,14 @@ export default function SessionScreen() {
   const path = lineToPoints(session.route);
 
   /** Executa e recarrega; devolve false (e avisa) se falhou. */
-  async function act(name: string, fn: () => Promise<unknown>, onError?: () => void) {
+  async function act(name: string, fn: () => Promise<unknown>, onError?: (e: unknown) => void) {
     setBusy(true);
     try {
       await logger.timed(name, fn, { session_id: id });
       await reload();
       return true;
-    } catch {
-      if (onError) onError();
+    } catch (e) {
+      if (onError) onError(e);
       else Alert.alert('Algo deu errado', 'Tente de novo. Se continuar, avise a organização.');
       return false;
     } finally {
@@ -75,13 +91,38 @@ export default function SessionScreen() {
   }
 
   async function start() {
+    // Já em outro percurso neste celular (ex.: tocou no evento errado): um de cada vez.
+    const cur = await tracker.local();
+    if (cur.sessionId && cur.sessionId !== id) {
+      Alert.alert('Você já está em outro percurso', 'Finalize o percurso atual antes de iniciar este.', [
+        { text: 'Ok', style: 'cancel' },
+        { text: 'Abrir percurso atual', onPress: () => router.push(`/session/${cur.sessionId}`) },
+      ]);
+      return;
+    }
+    // Localização do aparelho desligada (modo avião, economia, desligou sem querer).
+    if (Platform.OS !== 'web' && !(await Location.hasServicesEnabledAsync().catch(() => true))) {
+      if (Platform.OS === 'android') await Location.enableNetworkProviderAsync().catch(() => undefined); // abre o pedido do sistema
+      if (!(await Location.hasServicesEnabledAsync().catch(() => true))) {
+        Alert.alert('Localização desligada', 'Ligue a Localização (GPS) do celular para iniciar o percurso.');
+        return;
+      }
+    }
     setBusy(true);
     if (official && !mine) await logger.timed('api.join_event', () => api.joinEvent(id)).catch(() => undefined);
     const result = await tracker.start(id);
     setBusy(false);
     if (result === 'permission_denied')
       Alert.alert('Localização negada', 'Sem permissão de localização não é possível acompanhar seu percurso. Ative nas configurações do aparelho.');
-    if (result === 'error') Alert.alert('Não foi possível iniciar', 'Verifique sua internet e tente novamente.');
+    if (result === 'error') {
+      const why = tracker.startError ?? '';
+      if (/not live/.test(why)) Alert.alert('Percurso fechado', 'A organização ainda não abriu (ou já encerrou) este percurso.');
+      else if (/profile incomplete/.test(why)) Alert.alert('Cadastro incompleto', 'Complete foto e celular no seu cadastro para participar.', [{ text: 'Completar cadastro', onPress: () => router.push('/cadastro') }]);
+      else if (why === 'gps') Alert.alert('GPS indisponível', 'Não foi possível ligar a localização. Confira se a Localização está ligada e tente de novo.');
+      else Alert.alert('Não foi possível iniciar', 'Tente novamente. Se continuar, avise a organização.');
+    }
+    if (result === 'tracking' && (await tracker.local()).startConfirmed === false)
+      Alert.alert('Sem internet agora', 'Seu percurso já está sendo gravado. O início (com o horário de agora) vai para a organização assim que a conexão voltar.');
     // Uma vez, só se faltar: sem "Sempre", o envio pausa com a tela bloqueada (no Expo Go não se aplica).
     if (result === 'tracking' && backgroundSupported && !(await hasBackgroundPermission()))
       Alert.alert('Localização com a tela bloqueada', 'Para continuar enviando sua localização com a tela bloqueada, permita "Sempre" nos Ajustes do celular.');
@@ -117,16 +158,31 @@ export default function SessionScreen() {
         { text: 'Tentar de novo', onPress: () => void raiseEmergency() },
       ],
     )))) return;
-    Alert.alert('Emergência enviada', 'A equipe de apoio recebeu seu pedido e sua última localização. Em risco de vida, ligue 192 (SAMU) ou 193.');
+    Alert.alert('Emergência enviada', 'A equipe de apoio recebeu seu pedido e sua última localização. Em risco de vida, ligue 192 (SAMU) ou 193.', [
+      { text: 'Ok' },
+      // Segurou sem querer: cancela na hora (a organização vê "atendimento encerrado pelo participante").
+      { text: 'Foi engano, cancelar', style: 'destructive', onPress: () => void act('help.close', () => api.closeHelp(id, me)) },
+    ]);
   }
 
+  const offlineFinish = (e: unknown) => Alert.alert(
+    e instanceof OfflineError ? 'Finalizado neste celular' : 'Algo deu errado',
+    e instanceof OfflineError
+      ? 'Sem internet agora. O GPS foi desligado e o horário de chegada ficou guardado. Enviamos para a organização sozinhos quando a conexão voltar.'
+      : 'Tente de novo. Se continuar, avise a organização.',
+  );
   function finish() {
-    Alert.alert('Finalizar participação?', 'Sua localização deixará de ser compartilhada.', [
-      { text: 'Continuar', style: 'cancel' },
-      { text: 'Finalizar', onPress: () => act('session.finish', () => tracker.finish(id), () => Alert.alert(
-        'Sem internet',
-        'O GPS foi desligado e suas posições ficaram guardadas no celular. Toque em Finalizar de novo quando tiver sinal para avisar a organização.',
-      )) },
+    Alert.alert('Finalizar participação?', 'Use só quando terminar o percurso (ou desistir). Sua localização deixará de ser compartilhada.', [
+      { text: 'Continuar correndo', style: 'cancel' },
+      { text: 'Finalizar', onPress: () => act('session.finish', () => tracker.finish(id), offlineFinish) },
+    ]);
+  }
+
+  /** Finalizou por engano: volta ao percurso mantendo início e distância (só com o percurso aberto). */
+  function resumeAfterFinish() {
+    Alert.alert('Retomar o percurso?', 'Seu tempo continua contando desde o início.', [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Retomar', onPress: () => void start() },
     ]);
   }
 
@@ -148,12 +204,13 @@ export default function SessionScreen() {
   );
 
   // Correndo: mapa em tela cheia com o essencial por cima; botões de ação fixos embaixo.
-  if (tracking && mine) {
+  if (tracking) {
     return (
       <SafeAreaView edges={['bottom']} style={{ flex: 1, backgroundColor: c.white }}>
         {header}
         {!backgroundSupported && <KeepAwake />}
-        <RunnerView sessionId={id} me={mine} participants={participants} checkpoints={checkpoints} now={now} route={session.route} notices={otherAlerts} />
+        <RunnerView sessionId={id} me={meRow} participants={participants} checkpoints={checkpoints} now={now} route={session.route} onFinish={finish}
+          notices={local.startConfirmed === false ? ['Sem internet: seu percurso está sendo gravado e vai para a organização quando a conexão voltar.', ...otherAlerts] : otherAlerts} />
         <View style={st.actionBar}>
           {/* Lado a lado: ocupa uma faixa só. Emergência maior e vermelha, dispara segurando 1 s. */}
           <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -181,6 +238,15 @@ export default function SessionScreen() {
       {header}
       <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
 
+        {pendingFinish && (
+          <View style={st.card}>
+            <Body>Você finalizou às {new Date(local.finishedAt!).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}. Falta enviar para a organização (sem internet agora) — enviamos sozinhos quando a conexão voltar.</Body>
+            <Button icon="cloud-upload-outline" label="Enviar agora" busy={busy} onPress={() => act('session.finish', () => tracker.finish(id), offlineFinish)} />
+          </View>
+        )}
+        {mine?.status === 'finished' && session.status === 'live' && !pendingFinish && (
+          <Button variant="secondary" icon="play-outline" label="Finalizei por engano — retomar" busy={busy} onPress={resumeAfterFinish} />
+        )}
         {mine?.status === 'finished' && <RunPanel sessionId={id} me={mine} participants={participants} now={now} />}
         {mine?.status === 'finished' && (
           <FadeIn><Button icon="share-social-outline" haptic="light" label="Compartilhar corrida" onPress={() => router.push(`/share/${id}`)} /></FadeIn>
@@ -216,7 +282,7 @@ export default function SessionScreen() {
             <Button icon="person-circle-outline" label="Completar cadastro" onPress={() => router.push('/cadastro')} />
           </>
         )}
-        {!(missing.length > 0 && official) && !tracking && mine?.status !== 'finished' && session.status === 'live' && (
+        {!(missing.length > 0 && official) && !tracking && !pendingFinish && mine?.status !== 'finished' && session.status === 'live' && (
           consent ? (
             <FadeIn><Button icon="navigate" haptic="light" label={official ? 'Iniciar percurso' : 'Entrar na corrida'} busy={busy} onPress={start} /></FadeIn>
           ) : (

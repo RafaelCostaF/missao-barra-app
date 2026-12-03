@@ -32,7 +32,11 @@ export default function AdminEvent() {
 
   function setStatus(to: SessionStatus, label: string) {
     const run = () => void act('admin.set_status', () => api.setStatus(id, to), { session_id: id, to }).then(reload);
-    if (to === 'ended') confirm('Encerrar o evento?', 'Finaliza o rastreamento de todos.', 'Encerrar', run, true);
+    // Encerrar é irreversível para quem ainda corre: duas confirmações, a segunda com quantos ainda estão no percurso.
+    const onCourse = live.participants.filter((p) => p.status === 'tracking').length;
+    if (to === 'ended') confirm('Encerrar o evento?', 'Finaliza o rastreamento de todos.', 'Encerrar', () => setTimeout(() =>
+      confirm(onCourse ? `${onCourse} ${onCourse === 1 ? 'pessoa ainda está' : 'pessoas ainda estão'} no percurso` : 'Confirmar encerramento',
+        onCourse ? 'Elas deixarão de ser acompanhadas agora. Encerrar mesmo assim?' : 'Ninguém está em percurso.', 'Encerrar evento', run, true), 350), true); // iOS: 2º alerta logo após fechar o 1º
     else confirm(`${label}?`, to === 'published' ? 'O evento passa a aparecer para todos no app.' : to === 'live' ? 'Participantes poderão iniciar o percurso.' : '', label, run);
   }
 

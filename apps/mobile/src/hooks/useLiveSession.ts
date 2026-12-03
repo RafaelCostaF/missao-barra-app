@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Alert, Checkpoint, LiveParticipant, Session } from '@mb/core';
 import { api, logger, supabase } from '@/lib/services';
 import { useAppActive } from './useAppActive';
 
 const MIN_RELOAD_GAP_MS = 10_000;
+const cacheKey = (id: string) => `mb.session.${id}`;
 const POLL_MS = 30_000;
 const SLOW_POLL_MS = 120_000;
 
@@ -46,12 +48,26 @@ export function useLiveSession(id: string, opts: { live?: 'realtime' | 'poll' } 
       setSession(s);
       setParticipants(p);
       setAlerts(a);
+      void AsyncStorage.mergeItem(cacheKey(id), JSON.stringify({ session: s, participants: p })).catch(() => undefined);
     } catch (e) {
       void logger.error('api.live_session', e, { session_id: id });
     }
   }, [id]);
 
-  useEffect(() => void api.checkpoints(id).then(setCheckpoints).catch(() => undefined), [id]);
+  // Sem internet (largada lotada, área sem sinal): mostra a última versão guardada no aparelho.
+  useEffect(() => {
+    void AsyncStorage.getItem(cacheKey(id)).then((v) => {
+      if (!v) return;
+      const c = JSON.parse(v) as { session: Session | null; participants: LiveParticipant[]; checkpoints?: Checkpoint[] };
+      setSession((cur) => cur ?? c.session);
+      setParticipants((cur) => (cur.length ? cur : c.participants));
+      if (c.checkpoints) setCheckpoints((cur) => (cur.length ? cur : c.checkpoints!));
+    }).catch(() => undefined);
+    void api.checkpoints(id).then((cps) => {
+      setCheckpoints(cps);
+      void AsyncStorage.mergeItem(cacheKey(id), JSON.stringify({ checkpoints: cps })).catch(() => undefined);
+    }).catch(() => undefined);
+  }, [id]);
 
   useEffect(() => {
     if (!active) return;

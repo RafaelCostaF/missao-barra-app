@@ -17,6 +17,9 @@ export interface LiveParticipant {
   last_lat: number | null;
   last_lng: number | null;
   battery?: number | null;
+  /** Hora do toque em Iniciar / Finalizar (0016). */
+  started_at?: string | null;
+  finished_at?: string | null;
 }
 
 export interface Alert {
@@ -58,6 +61,9 @@ export function createApi(db: SupabaseClient) {
     return id;
   };
   /** Atualiza a própria participação; o trigger do banco valida a transição. */
+  /** Função RPC inexistente no banco (migration ainda não aplicada). */
+  const missingFn = (e: { code?: string; message?: string }) => e.code === 'PGRST202' || /Could not find the function/i.test(e.message ?? '');
+
   const updateMine = async (sessionId: string, patch: Record<string, unknown>) => {
     const rows = ok(await db.from('participants').update(patch).eq('session_id', sessionId).eq('user_id', await me()).select('status'));
     // RLS bloqueia em silêncio (0 linhas); vira erro para aparecer nos logs.
@@ -120,10 +126,20 @@ export function createApi(db: SupabaseClient) {
     // ---------- participação / rastreamento ----------
     joinEvent: async (sessionId: string) =>
       ok(await db.from('participants').upsert({ session_id: sessionId, user_id: await me() }, { ignoreDuplicates: true })),
-    startTracking: async (sessionId: string) =>
-      updateMine(sessionId, { status: 'tracking', sharing: true }),
+    /** Inicia (ou retoma) o percurso. `at` = hora do toque (offline: enviada depois). Idempotente. */
+    startTracking: async (sessionId: string, at?: string) => {
+      const r = await db.rpc('start_tracking', { p_session: sessionId, ...(at && { p_at: at }) });
+      // Banco ainda sem a migration 0016: caminho antigo (hora = chegada no servidor).
+      if (r.error && missingFn(r.error)) return updateMine(sessionId, { status: 'tracking', sharing: true });
+      return ok(r) as string;
+    },
     setSharing: async (sessionId: string, sharing: boolean) => updateMine(sessionId, { sharing }),
-    finish: async (sessionId: string) => updateMine(sessionId, { status: 'finished' }),
+    /** Finaliza com a hora do toque. Idempotente (reenvio, ou já encerrado pela organização). */
+    finish: async (sessionId: string, at?: string) => {
+      const r = await db.rpc('finish_tracking', { p_session: sessionId, ...(at && { p_at: at }) });
+      if (r.error && missingFn(r.error)) return updateMine(sessionId, { status: 'finished' });
+      return ok(r) as string | null;
+    },
     pushPositions: async (sessionId: string, fixes: Fix[], distanceM: number, battery?: number | null) =>
       ok(await db.rpc('push_positions', { p_session: sessionId, p_fixes: fixes, p_distance_m: distanceM, ...(battery != null && { p_battery: battery }) })),
     /** Organização finaliza a participação de alguém (desistência, celular descarregado). */

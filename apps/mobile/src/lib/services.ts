@@ -12,8 +12,25 @@ import { adaptToBattery, expoLocation } from './location';
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL!;
 const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
 
+/**
+ * Toda requisição com prazo. Sinal fraco / Wi-Fi sem internet podem deixar uma requisição pendurada
+ * para sempre: a fila de posições parava de enviar e "Finalizar" girava sem fim. Upload de foto tem mais prazo.
+ */
+export function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const ms = String(input).includes('/storage/') ? 120_000 : 30_000;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  init.signal?.addEventListener?.('abort', () => ctrl.abort());
+  return fetch(input, { ...init, signal: ctrl.signal })
+    .catch((e) => {
+      throw ctrl.signal.aborted ? new TypeError(`Network request timed out after ${ms / 1000}s`) : e;
+    })
+    .finally(() => clearTimeout(timer));
+}
+
 export const supabase = createClient(url, anonKey, {
   auth: { storage: AsyncStorage, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false },
+  global: { fetch: fetchWithTimeout },
 });
 export const api = createApi(supabase);
 
@@ -24,6 +41,7 @@ export const logger = createLogger({
   endpoint: `${url}/functions/v1/log-ingest`,
   getAuthToken: async () => (await supabase.auth.getSession()).data.session?.access_token ?? null,
   storage: AsyncStorage,
+  fetchImpl: fetchWithTimeout,
   context: () => ({
     ...logContext,
     app_version: Constants.expoConfig?.version,
@@ -62,7 +80,19 @@ export const queue = createPositionQueue(
 );
 export const tracker = createTracker({
   location: expoLocation,
-  api: { startTracking: api.startTracking, finish: api.finish },
+  api: {
+    // Iniciou offline sem ter entrado no evento (inscrição também precisava de rede): entra e inicia.
+    async startTracking(sessionId: string, at?: string) {
+      try {
+        return await api.startTracking(sessionId, at);
+      } catch (e) {
+        if (!/participation not found/.test((e as Error).message)) throw e;
+        await api.joinEvent(sessionId);
+        return api.startTracking(sessionId, at);
+      }
+    },
+    finish: api.finish,
+  },
   queue,
   logger,
 });

@@ -1,7 +1,7 @@
 # Produção — checklist para prova real
 
 ## Antes do build (uma vez)
-1. **Banco na nuvem**: aplicar migrations pendentes (0012 `my_track`, 0013 envio idempotente, 0014 privacidade dos alertas, 0015 "sem sinal" fecha sozinho):
+1. **Banco na nuvem**: aplicar migrations pendentes (0012 `my_track`, 0013 envio idempotente, 0014 privacidade dos alertas, 0015 "sem sinal" fecha sozinho, 0016 largada/chegada com hora do toque):
    `npx supabase@2.121.0 db push` (no seu terminal). O app funciona com ou sem 0013; com ela, lote reenviado não duplica distância.
 2. **Mapa no Android**: sem `GOOGLE_MAPS_API_KEY` o Android mostra lista em vez de mapa.
    Google Cloud → ativar *Maps SDK for Android* → criar chave restrita ao pacote `br.missaobarra.app` + SHA-1 do EAS
@@ -38,6 +38,20 @@ Orientar participantes (briefing/WhatsApp):
 - **Android Samsung/Xiaomi/Motorola**: Configurações → Apps → Missão Barra → Bateria → **Sem restrições**.
 - Tela **bloqueada** no bolso (tela ligada é o maior gasto). Não fechar o app à força.
 - Modo economia de energia do sistema pode atrasar envios; o app continua gravando e envia depois.
+
+## Largada, chegada e erros de uso (já tratados no app)
+- **Sem internet na largada**: o percurso começa a gravar na hora; o início (com o horário do toque) vai quando a conexão voltar. Tela do evento abre offline (dados guardados no celular).
+- **Sem internet na chegada**: GPS desliga, horário guardado; envia sozinho quando a rede volta (ou "Enviar agora").
+- **Toque duplo** em Iniciar/Finalizar: conta uma vez. Reenvio por rede ruim não muda horários nem duplica distância.
+- **Finalizou por engano**: botão "Finalizei por engano — retomar" enquanto o percurso estiver aberto (tempo continua do início).
+- **Emergência sem querer**: "Foi engano, cancelar" logo após enviar.
+- **Esqueceu de finalizar**: aviso "Chegou!" perto da chegada; se a organização encerrar, o relatório usa a passagem pela chegada.
+- **Percurso circular / ida e volta**: posição e passagens pelos pontos na ordem certa.
+- **GPS desligado** ao iniciar: o app pede para ligar; GPS calado há 5 min com o app aberto: aviso na tela.
+- **Outro percurso já ativo**, **sair da conta no meio do percurso**: bloqueados com explicação.
+- **Relógio do celular errado**: horários limitados pelo servidor; não trava envios.
+- **Rede pendurada** (sinal fraco, Wi-Fi sem internet): toda requisição tem prazo (30 s) e entra na fila.
+- **Organização**: encerrar o evento no app pede duas confirmações e mostra quantos ainda estão no percurso.
 
 ## Dia da prova
 - Ensaio de campo antes (spec §7): 2–3 aparelhos (iPhone + Android barato), percurso completo.

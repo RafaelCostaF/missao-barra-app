@@ -18,6 +18,15 @@ interface QueueState {
   failures: number;
   retryAt: number;
   lastError?: string;
+  /** Percurso deste aparelho (sobrevive a app fechado): hora dos toques e se o servidor confirmou o início. */
+  meta?: TrackMeta;
+}
+
+export interface TrackMeta {
+  startedAt?: string;
+  /** false = iniciou sem internet; o início é enviado quando a conexão voltar. */
+  startConfirmed?: boolean;
+  finishedAt?: string;
 }
 
 const EMPTY: QueueState = { sessionId: null, last: null, pending: [], pendingDistance: 0, failures: 0, retryAt: 0 };
@@ -91,6 +100,11 @@ export function createPositionQueue(kv: KeyValueStore, push: PushFn, logger: Log
     },
 
     activeSession: async () => (await store.load()).sessionId,
+    meta: async (): Promise<TrackMeta> => (await store.load()).meta ?? {},
+    async setMeta(patch: TrackMeta) {
+      const s = await store.load();
+      await store.save({ ...s, meta: { ...s.meta, ...patch } });
+    },
   };
 }
 
