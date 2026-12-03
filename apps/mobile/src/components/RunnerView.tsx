@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
-  averagePaceS, fmtClock, fmtPace, getSignalState, pathAhead, routeStatus,
+  averagePaceS, fmtClock, fmtPace, getSignalState, kmHint, pathAhead, routeStatus,
   type Checkpoint, type LiveParticipant, type Point, type RouteLine,
 } from '@mb/core';
 import { RunnerMap, type RunnerMode } from '@/components/RunnerMap';
@@ -44,7 +44,8 @@ export function RunnerView({ sessionId, me, participants, checkpoints, now, rout
   const elapsedS = start ? (now - Date.parse(start)) / 1000 : live.movingS;
   const avgPace = averagePaceS(start, me.distance_m, now);
   const paceForEta = live.currentPaceS ?? live.movingPaceS ?? avgPace;
-  const where = routeStatus(pos, checkpoints, paceForEta, now, path);
+  // Distância percorrida desambigua ida/volta e largada = chegada.
+  const where = routeStatus(pos, checkpoints, paceForEta, now, path, kmHint(Math.max(me.distance_m, live.distanceM ?? 0), checkpoints));
   const { next, finish } = where;
   const sorted = [...checkpoints].sort((a, b) => a.km - b.km);
   const target = next ? sorted.find((cp) => cp.name === next.name && cp.km === next.km) ?? null : null;

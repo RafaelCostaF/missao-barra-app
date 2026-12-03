@@ -149,33 +149,65 @@ export function projectOnPath(p: Point, path: Point[], fromSeg = 0) {
   return best;
 }
 
+/** Todas as projeções por trecho do caminho (along, distância até a rua). */
+function segmentProjections(p: Point, path: Point[]) {
+  const lat0 = path[0].lat, q = toXY(p, lat0);
+  const out: { along: number; off: number }[] = [];
+  let acc = 0;
+  for (let i = 0; i < path.length - 1; i++) {
+    const a = toXY(path[i], lat0), b = toXY(path[i + 1], lat0);
+    const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy), len2 = len * len || 1;
+    const t = Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / len2));
+    out.push({ along: acc + t * len, off: Math.hypot(q.x - (a.x + t * dx), q.y - (a.y + t * dy)) });
+    acc += len;
+  }
+  return out;
+}
+
+/** Folga para considerar dois trechos "igualmente perto" (ida e volta pela mesma rua, largada = chegada). */
+const AMBIGUOUS_M = 60;
+
 /**
  * Posição no percurso na escala oficial de km. Com `path` (caminho real pelas ruas), mede a distância até a rua
  * e interpola o km entre os pontos de apoio projetados no caminho; sem ele, usa a linha reta entre os pontos.
+ *
+ * `hintKm` (≈ km já percorrido): em percurso de ida e volta ou circular, o mesmo lugar aparece duas vezes
+ * (km 3 na ida = km 7 na volta; largada = chegada). Sem a dica, o mais perto vence e quem volta "cai" na ida.
+ * Com ela, entre os trechos igualmente perto, vale o de km mais próximo do que a pessoa já percorreu.
  */
-export function routeProgress(p: Point, checkpoints: Checkpoint[], path?: Point[] | null): RouteProgress | null {
+export function routeProgress(p: Point, checkpoints: Checkpoint[], path?: Point[] | null, hintKm?: number | null): RouteProgress | null {
   const route = [...checkpoints].sort((a, b) => a.km - b.km);
   if (route.length < 2) return null;
   const line = path && path.length > 1 ? path : route;
-  const me = projectOnPath(p, line);
   // Onde cada ponto de apoio cai no caminho (em ordem, para percursos que passam duas vezes pelo mesmo lugar).
-  let seg = 0;
+  // Cada ponto cai no caminho DEPOIS do anterior (largada = chegada não pode virar o mesmo lugar).
+  let prev = 0;
   const marks = route.map((c) => {
-    const pr = projectOnPath(c, line, seg);
-    seg = pr.seg;
-    return { km: c.km, along: pr.along };
+    let best: { along: number; off: number } | null = null;
+    for (const x of segmentProjections(c, line)) if (x.along >= prev - 1 && (!best || x.off < best.off - 0.5)) best = x;
+    prev = best?.along ?? prev;
+    return { km: c.km, along: prev };
   });
-  let km = marks[0].km;
-  if (me.along <= marks[0].along) km = marks[0].km;
-  else if (me.along >= marks.at(-1)!.along) km = marks.at(-1)!.km;
-  else for (let i = 0; i < marks.length - 1; i++) {
-    const a = marks[i], b = marks[i + 1];
-    if (me.along >= a.along && me.along <= b.along) {
-      km = a.km + (b.along > a.along ? (me.along - a.along) / (b.along - a.along) : 0) * (b.km - a.km);
-      break;
+  const kmAt = (along: number) => {
+    if (along <= marks[0].along) return marks[0].km;
+    if (along >= marks.at(-1)!.along) return marks.at(-1)!.km;
+    for (let i = 0; i < marks.length - 1; i++) {
+      const a = marks[i], b = marks[i + 1];
+      if (along >= a.along && along <= b.along) return a.km + (b.along > a.along ? (along - a.along) / (b.along - a.along) : 0) * (b.km - a.km);
     }
+    return marks.at(-1)!.km;
+  };
+
+  const proj = segmentProjections(p, line);
+  let best = proj[0];
+  for (const x of proj) if (x.off < best.off) best = x;
+  let me = best;
+  if (hintKm != null && Number.isFinite(hintKm)) {
+    // Trechos quase tão perto quanto o melhor (cada passagem pela região).
+    const cands = proj.filter((x) => x.off <= best.off + AMBIGUOUS_M);
+    for (const x of cands) if (Math.abs(kmAt(x.along) - hintKm) < Math.abs(kmAt(me.along) - hintKm)) me = x;
   }
-  return { km, offRouteM: me.off, along: me.along };
+  return { km: kmAt(me.along), offRouteM: me.off, along: me.along };
 }
 
 /** Caminho que falta a partir de `along` metros (começa no ponto exato onde a pessoa está). */
@@ -239,11 +271,11 @@ export interface RouteStatus {
  * No percurso: próximo ponto à frente pelo km. Fora dele: o ponto de apoio mais perto (em linha reta),
  * e a chegada soma essa distância ao trecho que falta a partir desse ponto. Sem posição: nada (não chuta).
  */
-export function routeStatus(pos: Point | null, checkpoints: Checkpoint[], paceS: number | null, now = Date.now(), path?: Point[] | null): RouteStatus {
+export function routeStatus(pos: Point | null, checkpoints: Checkpoint[], paceS: number | null, now = Date.now(), path?: Point[] | null, hintKm?: number | null): RouteStatus {
   const route = [...checkpoints].sort((a, b) => a.km - b.km);
   const none: RouteStatus = { onRoute: false, kmNow: null, offRouteM: null, next: null, finish: null };
   if (!pos || !route.length) return none;
-  const prog = route.length > 1 ? routeProgress(pos, route, path) : null;
+  const prog = route.length > 1 ? routeProgress(pos, route, path, hintKm) : null;
   if (prog && prog.offRouteM <= ROUTE_TRUST_M)
     return { onRoute: true, kmNow: prog.km, offRouteM: prog.offRouteM, along: prog.along, ...routeEtas(route, prog.km, paceS, now) };
 
@@ -258,6 +290,12 @@ export function routeStatus(pos: Point | null, checkpoints: Checkpoint[], paceS:
     next: eta(nearest.c, nearest.d),
     finish: last === nearest.c ? null : eta(last, nearest.d + (last.km - nearest.c.km) * 1000),
   };
+}
+
+/** Dica de km a partir da distância percorrida (GPS), na escala oficial a partir do 1º ponto. */
+export function kmHint(distanceM: number | null | undefined, checkpoints: Pick<Checkpoint, 'km'>[]): number | null {
+  if (distanceM == null || !checkpoints.length) return null;
+  return Math.min(...checkpoints.map((c) => c.km)) + distanceM / 1000;
 }
 
 // ---------- quem está perto ----------
@@ -276,7 +314,7 @@ export function nearbyRunners(me: Point, myKm: number | null, others: LivePartic
     .filter((o) => o.status === 'tracking' && o.last_lat != null && o.last_lng != null && getSignalState(o as never, now) === 'tracking')
     .map((o) => {
       const p = { lat: o.last_lat!, lng: o.last_lng! };
-      const prog = myKm != null ? routeProgress(p, checkpoints, path) : null;
+      const prog = myKm != null ? routeProgress(p, checkpoints, path, kmHint(o.distance_m, checkpoints)) : null;
       return {
         user_id: o.user_id,
         name: o.display_name,

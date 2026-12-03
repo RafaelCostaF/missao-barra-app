@@ -147,3 +147,31 @@ describe('percurso pelas ruas (caminho real)', () => {
     expect(lineToPoints({ type: 'LineString', coordinates: [[-38.1, -12.9], [-38.2, -12.95]] })).toEqual([{ lat: -12.9, lng: -38.1 }, { lat: -12.95, lng: -38.2 }]);
   });
 });
+
+describe('percurso de ida e volta / circular (largada = chegada)', () => {
+  // Farol → retorno a 5 km → volta ao Farol: o mesmo lugar é km 2 na ida e km 8 na volta.
+  const out: Checkpoint[] = [
+    { id: 'a', session_id: 's', name: 'Largada', km: 0, lat: LAT, lng: west(0), kind: 'start' },
+    { id: 'b', session_id: 's', name: 'Retorno', km: 5, lat: LAT, lng: west(5000), kind: 'stop' },
+    { id: 'c', session_id: 's', name: 'Chegada', km: 10, lat: LAT, lng: west(0), kind: 'finish' },
+  ];
+  const path = [{ lat: LAT, lng: west(0) }, { lat: LAT, lng: west(5000) }, { lat: LAT + 0.00003, lng: west(0) }];
+  const at2km = { lat: LAT, lng: west(2000) };
+
+  it('na volta, a dica de km percorrido coloca a pessoa no km 8 (não no 2 da ida)', () => {
+    expect(routeProgress(at2km, out, path, 2.1)!.km).toBeCloseTo(2, 0);
+    expect(routeProgress(at2km, out, path, 7.9)!.km).toBeCloseTo(8, 0);
+  });
+
+  it('na largada mostra o 1º ponto; perto do fim mostra a chegada', () => {
+    const start = routeStatus({ lat: LAT, lng: west(30) }, out, 360, T0, path, 0.03);
+    expect(start.next?.name).toBe('Retorno');
+    const end = routeStatus({ lat: LAT, lng: west(300) }, out, 360, T0, path, 9.7);
+    expect(end.next?.name).toBe('Chegada');
+    expect(end.next!.remainingM).toBeLessThan(400);
+  });
+
+  it('sem dica, comportamento antigo (o mais perto)', () => {
+    expect(routeProgress(at2km, out, path)!.km).toBeCloseTo(2, 0);
+  });
+});

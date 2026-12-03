@@ -1,5 +1,5 @@
 import { getSignalState } from './signal';
-import { routeProgress } from './run';
+import { kmHint, routeProgress } from './run';
 import type { Checkpoint, Point } from './types';
 import type { LiveParticipant } from './api';
 
@@ -37,7 +37,7 @@ export function analyzeCrowd(participants: LiveParticipant[], checkpoints: Check
   if (route.length < 2) return { positioned: positioned.length, segments: [], majority: null, attention: attention.slice(0, MAX_ATTENTION), outliers: attention };
 
   const located = positioned.map((p) => {
-    const pr = routeProgress({ lat: p.last_lat!, lng: p.last_lng! }, route, path)!;
+    const pr = routeProgress({ lat: p.last_lat!, lng: p.last_lng! }, route, path, kmHint(p.distance_m, route))!;
     // Trecho = intervalo entre pontos de apoio onde o km cai; "along" na escala oficial (km → m).
     let seg = route.findIndex((c, i) => i < route.length - 1 && pr.km >= c.km && pr.km <= route[i + 1].km);
     if (seg < 0) seg = pr.km < route[0].km ? 0 : route.length - 2;
