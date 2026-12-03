@@ -38,6 +38,12 @@ export default function SessionScreen() {
     return () => void (logContext.session_id = undefined);
   }, [id]);
 
+  // Reaberto durante o percurso (app fechado pelo SO, reinício, recarga): religa o GPS deste aparelho.
+  const serverTracking = participants.some((p) => p.user_id === me && p.status === 'tracking');
+  useEffect(() => {
+    if (serverTracking) void tracker.resume(id);
+  }, [serverTracking, id]);
+
   if (!session) return <Screen><Body muted>Carregando percurso…</Body></Screen>;
 
   const mine = participants.find((p) => p.user_id === me);
@@ -81,20 +87,26 @@ export default function SessionScreen() {
     void reload();
   }
 
+  /** Envia antes as posições que aguardam o próximo lote: a equipe recebe onde a pessoa está agora. */
+  async function raiseWithPosition(type: 'help' | 'emergency') {
+    await tracker.sync().catch(() => false);
+    return api.raiseAlert(id, type);
+  }
+
   function confirmAlert(type: 'help' | 'emergency') {
     const text = type === 'emergency'
       ? 'A equipe de apoio receberá sua última localização. Em risco de vida, ligue 192 (SAMU) ou 193.'
       : official ? 'A equipe de apoio receberá seu pedido e sua última localização.' : 'Seus amigos na corrida serão avisados.';
     Alert.alert(type === 'emergency' ? 'Acionar EMERGÊNCIA?' : 'Pedir ajuda?', text, [
       { text: 'Cancelar', style: 'cancel' },
-      { text: 'Confirmar', style: 'destructive', onPress: () => act(`alert.${type}`, () => api.raiseAlert(id, type)) },
+      { text: 'Confirmar', style: 'destructive', onPress: () => act(`alert.${type}`, () => raiseWithPosition(type)) },
     ]);
   }
 
   // Emergência: segurar 1 s substitui a caixa de confirmação (mais rápido e sem toque acidental).
   async function raiseEmergency() {
     setHoldHint(false);
-    if (!(await act('alert.emergency', () => api.raiseAlert(id, 'emergency')))) return;
+    if (!(await act('alert.emergency', () => raiseWithPosition('emergency')))) return;
     Alert.alert('Emergência enviada', 'A equipe de apoio recebeu seu pedido e sua última localização. Em risco de vida, ligue 192 (SAMU) ou 193.');
   }
 

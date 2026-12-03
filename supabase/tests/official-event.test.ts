@@ -64,6 +64,21 @@ describe('evento oficial', () => {
     expect(trail[0].n).toBe(3);
   });
 
+  it('lote reenviado (resposta perdida na rede) não duplica posições nem distância', async () => {
+    const fixes = [fix(1100, -5), fix(1200, -10)]; // depois dos anteriores
+    await as(ana, (q) => q(`select push_positions($1, $2, $3)`, [ev, JSON.stringify(fixes), 200]));
+    await as(ana, (q) => q(`select push_positions($1, $2, $3)`, [ev, JSON.stringify(fixes), 200])); // mesmo lote de novo
+    // Reenvio com um fix novo no fim: só o novo conta, distância calculada no servidor (~100 m).
+    const more = [...fixes, fix(1300, -15)];
+    await as(ana, (q) => q(`select push_positions($1, $2, $3)`, [ev, JSON.stringify(more), 300]));
+    const [p] = await as(admin, (q) => q(`select distance_m, last_lng from live_participants where session_id = $1 and user_id = $2`, [ev, ana]));
+    expect(p.distance_m).toBeGreaterThan(1290);
+    expect(p.distance_m).toBeLessThan(1310);
+    expect(p.last_lng).toBeCloseTo(more[2].lng, 6);
+    const trail = await as(admin, (q) => q(`select count(*)::int n from positions where session_id = $1 and user_id = $2`, [ev, ana]));
+    expect(trail[0].n).toBe(6);
+  });
+
   it('posição não pode ser forjada por update direto', async () => {
     await expect(as(ana, (q) => q(`update participants set distance_m = 99999 where session_id = $1 and user_id = $2`, [ev, ana]))).rejects.toThrow(/server-managed/);
     await expect(as(ana, (q) => q(`select last_lat from participants where session_id = $1`, [ev]))).rejects.toThrow(/permission denied/);

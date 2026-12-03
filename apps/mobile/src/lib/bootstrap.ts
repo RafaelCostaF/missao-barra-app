@@ -2,9 +2,9 @@
 import { AppState } from 'react-native';
 import * as Network from 'expo-network';
 import { defineLocationTask } from './location';
-import { logger, tracker } from './services';
+import { logger, supabase, tracker } from './services';
 
-defineLocationTask(tracker.onFixes, tracker.onLocationError);
+defineLocationTask(tracker.onFixes, tracker.onLocationError, (low) => logger.info('gps.power_mode', { low }));
 
 let online: boolean | null = null;
 Network.addNetworkStateListener((s) => {
@@ -13,7 +13,12 @@ Network.addNetworkStateListener((s) => {
   online = now;
 });
 
+// Renovação automática do login só com o app na tela (recomendação do Supabase para RN):
+// em 2º plano o timer acordava o app à toa; cada requisição renova o token se expirou.
+if (AppState.currentState === 'active') supabase.auth.startAutoRefresh();
 AppState.addEventListener('change', (s) => {
+  if (s === 'active') supabase.auth.startAutoRefresh();
+  else supabase.auth.stopAutoRefresh();
   if (s === 'background') void logger.flush();
 });
 

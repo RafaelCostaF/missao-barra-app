@@ -21,7 +21,7 @@ export default function AdminEvent() {
   const [peopleFilter, setPeopleFilter] = useState<PersonFilter>('all');
   // Números do monitoramento levam à lista já filtrada.
   const toPeople = (f: PersonFilter) => { setPeopleFilter(f); setTab('participantes'); };
-  const live = useLiveSession(id);
+  const live = useLiveSession(id, { live: 'realtime' });
   const now = useNow();
   const { session, alerts, reload } = live;
 

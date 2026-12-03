@@ -3,7 +3,8 @@ import { ActivityIndicator, Alert, Keyboard, Pressable, ScrollView, StyleSheet, 
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import { QUICK_HELP, QUICK_REPLY, type HelpMessage } from '@mb/core';
-import { api, logger, supabase } from '@/lib/services';
+import { api, logger, supabase, tracker } from '@/lib/services';
+import { useAppActive } from '@/hooks/useAppActive';
 import { c, font, radius } from '@/theme';
 
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -21,9 +22,11 @@ export function HelpChat({ sessionId, userId, me, asOrg, compact, name }: {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const active = useAppActive();
 
   const load = useCallback(() => api.helpThread(sessionId, userId).then(setMsgs).catch((e) => logger.error('help.load', e)), [sessionId, userId]);
   useEffect(() => {
+    if (!active) return;
     void load();
     // Chega na hora pelo Realtime; a cada 20 s confere de novo (rede ruim pode perder eventos).
     const ch = api.subscribe(`help:${sessionId}:${userId}`, ['help_messages'], () => void load(), `user_id=eq.${userId}`);
@@ -32,7 +35,7 @@ export function HelpChat({ sessionId, userId, me, asOrg, compact, name }: {
       clearInterval(t);
       void supabase.removeChannel(ch);
     };
-  }, [sessionId, userId, load]);
+  }, [sessionId, userId, load, active]);
   useEffect(() => { setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), 50); }, [msgs?.length]);
 
   async function send(body: string) {
@@ -40,6 +43,8 @@ export function HelpChat({ sessionId, userId, me, asOrg, compact, name }: {
     if (!b || sending) return;
     setSending(true);
     try {
+      // 1ª mensagem abre o pedido com a última posição: envia antes o que está na fila.
+      if (!asOrg) await tracker.sync().catch(() => false);
       await logger.timed(asOrg ? 'help.reply' : 'help.send', () => api.sendHelp(sessionId, userId, b), { session_id: sessionId });
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       setText('');

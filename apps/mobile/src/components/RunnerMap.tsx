@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import MapView, { Marker, Polyline } from 'react-native-maps';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { haversine, type Checkpoint, type Point } from '@mb/core';
@@ -92,6 +92,8 @@ export function RunnerMap({ path, checkpoints, target, ahead, aheadStraight, oth
           const u = e.nativeEvent.coordinate;
           if (!u) return;
           const p = { lat: u.latitude, lng: u.longitude };
+          // O mapa avisa ~1×/s: só redesenha/move a câmera se andou ≥ 3 m (parado não gasta CPU/GPU).
+          if (puck && haversine(puck, p) < 3) return;
           setPuck(p);
           if (mode === 'race') follow(p);
           if (Date.now() - sent.current > 4000) {
@@ -142,11 +144,7 @@ export function RunnerMap({ path, checkpoints, target, ahead, aheadStraight, oth
             })}
             {/* Para onde o celular aponta (o mapa fica parado, o cone gira). */}
             {here && heading != null && (
-              <Marker coordinate={ll(here)} anchor={{ x: 0.5, y: 0.5 }} zIndex={0} tappable={false}>
-                <View style={[st.coneBox, { transform: [{ rotate: `${heading}deg` }] }]} pointerEvents="none">
-                  <View style={st.cone} />
-                </View>
-              </Marker>
+              <HeadingCone at={here} heading={heading} />
             )}
           </>
         )}
@@ -178,6 +176,28 @@ function ModeButton({ icon, label, active, onPress }: { icon: keyof typeof Ionic
       <Ionicons name={icon} size={20} color={active ? c.white : c.charcoal} />
       <Text style={[st.modeText, active && { color: c.white }]}>{label}</Text>
     </Pressable>
+  );
+}
+
+/**
+ * Cone da bússola. No celular gira com a rotação nativa do marcador (`rotation`) e a imagem fica
+ * congelada (`tracksViewChanges` só no primeiro instante): com a vista "viva" o mapa redesenhava
+ * o marcador a cada quadro, gastando bateria o tempo todo com a tela aberta. Web (prévia) usa CSS.
+ */
+function HeadingCone({ at, heading }: { at: Point; heading: number }) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setReady(true), 1000);
+    return () => clearTimeout(t);
+  }, []);
+  const web = Platform.OS === 'web';
+  return (
+    <Marker coordinate={ll(at)} anchor={{ x: 0.5, y: 0.5 }} zIndex={0} tappable={false}
+      flat rotation={web ? 0 : heading} tracksViewChanges={web || !ready}>
+      <View style={[st.coneBox, web && { transform: [{ rotate: `${heading}deg` }] }]} pointerEvents="none">
+        <View style={st.cone} />
+      </View>
+    </Marker>
   );
 }
 

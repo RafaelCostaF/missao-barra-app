@@ -9,7 +9,11 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "br.missaobarra.app"
+      "bundleIdentifier": "br.missaobarra.app",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSMotionUsageDescription": "Usado para melhorar a precisão da localização enquanto você corre ou caminha no percurso."
+      }
     },
     "android": {
       "package": "br.missaobarra.app",
@@ -28,6 +32,11 @@
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_LOCATION",
         "android.permission.POST_NOTIFICATIONS"
+      ],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
       ]
     },
     "plugins": [
@@ -42,7 +51,8 @@
           "locationAlwaysAndWhenInUsePermission": "Permita \"Sempre\" para o acompanhamento continuar com a tela bloqueada. Ele para quando você finaliza o percurso.",
           "isIosBackgroundLocationEnabled": true,
           "isAndroidBackgroundLocationEnabled": true,
-          "isAndroidForegroundServiceEnabled": true
+          "isAndroidForegroundServiceEnabled": true,
+          "locationAlwaysPermission": "Permita \"Sempre\" para o acompanhamento continuar com a tela bloqueada. Ele para quando você finaliza o percurso."
         }
       ],
       [

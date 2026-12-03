@@ -1,0 +1,42 @@
+# Produção — checklist para prova real
+
+## Antes do build (uma vez)
+1. **Banco na nuvem**: aplicar migrations pendentes (0012 `my_track`, 0013 envio idempotente):
+   `npx supabase@2.121.0 db push` (no seu terminal). O app funciona com ou sem 0013; com ela, lote reenviado não duplica distância.
+2. **Mapa no Android**: sem `GOOGLE_MAPS_API_KEY` o Android mostra lista em vez de mapa.
+   Google Cloud → ativar *Maps SDK for Android* → criar chave restrita ao pacote `br.missaobarra.app` + SHA-1 do EAS
+   (`npx eas-cli credentials -p android`). O SDK de mapas para celular não tem cobrança por uso, mas o Google exige conta de faturamento.
+   Depois: `npx eas-cli env:create --environment production --name GOOGLE_MAPS_API_KEY --value … --visibility sensitive`.
+3. **Contas de loja**: Apple Developer (US$ 99/ano) e Google Play Console (US$ 25, uma vez).
+
+## Build e envio (em `apps/mobile`)
+- Teste interno Android (APK): `npx eas-cli build -p android --profile preview`
+- Lojas: `npx eas-cli build -p all --profile production` → `npx eas-cli submit -p ios` / `-p android`
+- Atualização sem loja (só JS): `npx eas-cli update --channel production --environment production --message "…"`
+- Variáveis já criadas no EAS `production`: `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`.
+
+### Lojas: pontos de revisão
+- **Apple**: localização "Sempre" — justificar no App Review: "acompanhamento de segurança de participantes durante eventos de corrida/caminhada; para quando a pessoa finaliza". Gravar vídeo curto do fluxo (consentimento → percurso → finalizar).
+- **Google Play**: formulário de *localização em segundo plano* + vídeo do mesmo fluxo; declarar *serviço em primeiro plano de localização*.
+- Política de privacidade pública (URL) é obrigatória nas duas lojas.
+
+## Bateria (prova de ~10 h)
+O app já faz:
+- GPS ~10 m de precisão, 1 ponto a cada 20 s (Android) / 10 m (iOS); quem para continua visível.
+- Envio agrupado: no máximo 1 a cada 30 s (antes: 1 por ponto). Ajuda/emergência enviam a posição na hora.
+- Bateria ≤ 20% (fora da tomada): modo econômico automático (45 s, precisão ~100 m); volta com ≥ 30%.
+- Tela bloqueada: sem recargas da tela, bússola, relógio nem renovação de login em segundo plano.
+- Corredores não recebem pelo Realtime as posições de todo mundo (só a organização); outros corredores por consulta a cada 30 s.
+- Reabrir o app durante o percurso religa o GPS sozinho.
+
+Orientar participantes (briefing/WhatsApp):
+- Celular com **100%** na largada; levar power bank em provas > 6 h.
+- Permitir localização **"Sempre"** (iOS) / **"Permitir o tempo todo"** (Android).
+- **Android Samsung/Xiaomi/Motorola**: Configurações → Apps → Missão Barra → Bateria → **Sem restrições**.
+- Tela **bloqueada** no bolso (tela ligada é o maior gasto). Não fechar o app à força.
+- Modo economia de energia do sistema pode atrasar envios; o app continua gravando e envia depois.
+
+## Dia da prova
+- Ensaio de campo antes (spec §7): 2–3 aparelhos (iPhone + Android barato), percurso completo.
+- Painel aberto em notebook com carregador; conferir "Sem sinal" e alertas.
+- Encerrar o evento no painel ao final (para o GPS de quem esqueceu de finalizar).

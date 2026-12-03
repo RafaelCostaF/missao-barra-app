@@ -28,7 +28,16 @@ export type SyncState = { pending: number; failures: number; lastSyncAt: number 
  * Fila persistente de posições: sobrevive a app fechado e falta de internet,
  * envia em lote e espera com backoff após falhas.
  */
-export function createPositionQueue(kv: KeyValueStore, push: PushFn, logger: Logger, now = () => Date.now()) {
+export interface QueueOptions {
+  /**
+   * Intervalo mínimo entre envios (bateria): cada envio acorda o rádio do celular, que é o maior gasto
+   * depois da tela. Fixes continuam sendo gravados e vão juntos no próximo lote. `force` ignora.
+   */
+  minIntervalMs?: number;
+}
+
+export function createPositionQueue(kv: KeyValueStore, push: PushFn, logger: Logger, now = () => Date.now(), opts: QueueOptions = {}) {
+  const minIntervalMs = opts.minIntervalMs ?? 0;
   const store = jsonStore<QueueState>(kv, 'mb.positionQueue', EMPTY);
   let lastSyncAt: number | null = null;
   let running: Promise<boolean> | null = null;
@@ -55,6 +64,7 @@ export function createPositionQueue(kv: KeyValueStore, push: PushFn, logger: Log
         const s = await store.load();
         if (!s.sessionId || !s.pending.length) return true;
         if (!force && now() < s.retryAt) return false;
+        if (!force && lastSyncAt !== null && now() - lastSyncAt < minIntervalMs) return false;
         const batch = s.pending;
         try {
           await logger.timed('positions.push', () => push(s.sessionId!, batch, s.pendingDistance), { count: batch.length });

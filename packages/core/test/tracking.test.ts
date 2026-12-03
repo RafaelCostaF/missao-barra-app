@@ -3,7 +3,7 @@ import { createLogger, createPositionQueue, createTracker, memoryStore, type Fix
 import { walk } from './gps-sim';
 
 /** Monta o fluxo completo com GPS, rede e servidor simulados. */
-function setup(opts: { permission?: PermissionResult } = {}) {
+function setup(opts: { permission?: PermissionResult; minIntervalMs?: number } = {}) {
   let online = true;
   let clock = 0;
   const server = { fixes: [] as Fix[], distance: 0, tracking: new Set<string>(), finished: new Set<string>() };
@@ -27,7 +27,7 @@ function setup(opts: { permission?: PermissionResult } = {}) {
     server.fixes.push(...fixes);
     server.distance += d;
   });
-  const queue = createPositionQueue(memoryStore(), push, logger, () => clock);
+  const queue = createPositionQueue(memoryStore(), push, logger, () => clock, { minIntervalMs: opts.minIntervalMs });
   const location = { requestPermission: vi.fn(async () => opts.permission ?? 'granted'), start: vi.fn(async () => {}), stop: vi.fn(async () => {}) };
   const api = {
     startTracking: vi.fn(async (id: string) => {
@@ -39,7 +39,7 @@ function setup(opts: { permission?: PermissionResult } = {}) {
       server.finished.add(id);
     }),
   };
-  const tracker = createTracker({ location, api, queue, logger });
+  const tracker = createTracker({ location, api, queue, logger, now: () => clock });
   return {
     tracker, queue, logger, location, api, server, logs, push,
     setOnline: (v: boolean) => (online = v),
@@ -153,5 +153,86 @@ describe('encerrado pelo servidor', () => {
     await t.tracker.onFixes(walk({ seconds: 20 }));
     expect(t.tracker.state).toBe('tracking');
     expect(t.location.stop).not.toHaveBeenCalled();
+  });
+});
+
+describe('bateria (prova de 10 h)', () => {
+  it('agrupa envios: no máximo 1 por intervalo, sem perder nenhum fix', async () => {
+    const t = setup({ minIntervalMs: 30_000 });
+    await t.tracker.start('ev');
+    // 10 h correndo/caminhando com um fix a cada 7 s (iOS entrega por distância).
+    const fixes = walk({ seconds: 10 * 3600, everyS: 7, noiseM: 3 });
+    for (const f of fixes) {
+      await t.tracker.onFixes([f]);
+      t.advance(7_000);
+    }
+    await t.tracker.finish();
+    expect(t.server.fixes).toHaveLength(fixes.length);
+    // Sem agrupar seriam ~5100 envios; com 30 s, ~1200.
+    expect(t.push.mock.calls.length).toBeLessThanOrEqual(10 * 3600 / 28 + 2);
+    // Logs saíram durante o percurso (a cada ~10 min), não só no fim.
+    expect(t.logs.filter((l) => l.event === 'positions.push').length).toBeGreaterThan(1000);
+  });
+
+  it('o primeiro fix vai na hora e sync() envia sem esperar o intervalo', async () => {
+    const t = setup({ minIntervalMs: 30_000 });
+    await t.tracker.start('ev');
+    const fixes = walk({ seconds: 60, everyS: 5 });
+    await t.tracker.onFixes([fixes[0]]);
+    expect(t.server.fixes).toHaveLength(1); // equipe vê a pessoa assim que ela começa
+    t.advance(5_000);
+    await t.tracker.onFixes([fixes[1]]);
+    expect(t.server.fixes).toHaveLength(1); // aguardando o próximo lote
+    await t.tracker.sync(); // ex.: antes de acionar emergência
+    expect(t.server.fixes).toHaveLength(2);
+  });
+});
+
+describe('reabrir o app durante o percurso', () => {
+  it('religa o GPS sem apagar a fila nem perguntar permissão', async () => {
+    const t = setup();
+    await t.tracker.start('ev');
+    t.setOnline(false);
+    await t.tracker.onFixes(walk({ seconds: 60 }));
+    const pending = (await t.queue.state()).pending;
+    expect(pending).toBeGreaterThan(0);
+    // App reaberto: tracker novo (memória zerada), GPS parado pelo SO, mesma fila persistida.
+    const tracker2 = createTracker({ location: t.location, api: t.api, queue: t.queue, logger: t.logger });
+    t.location.start.mockClear();
+    t.location.requestPermission.mockClear();
+    expect(await tracker2.resume('ev')).toBe('tracking');
+    expect(t.location.start).toHaveBeenCalledTimes(1);
+    expect(t.location.requestPermission).not.toHaveBeenCalled();
+    expect((await t.queue.state()).pending).toBe(pending);
+  });
+
+  it('não religa durante/após finalizar (tela ainda mostra em percurso)', async () => {
+    const t = setup();
+    await t.tracker.start('ev');
+    await t.tracker.finish();
+    t.location.start.mockClear();
+    await t.tracker.resume('ev');
+    expect(t.location.start).not.toHaveBeenCalled();
+    expect(await t.queue.activeSession()).toBeNull();
+  });
+
+  it('não liga de novo se o GPS já está rodando', async () => {
+    const t = setup();
+    const location = { ...t.location, isRunning: vi.fn(async () => true) };
+    const tracker = createTracker({ location, api: t.api, queue: t.queue, logger: t.logger });
+    await t.queue.reset('ev');
+    t.location.start.mockClear();
+    await tracker.resume('ev');
+    expect(t.location.start).not.toHaveBeenCalled();
+  });
+
+  it('sem permissão: não tenta ligar (o SO recusaria) e registra', async () => {
+    const t = setup();
+    const location = { ...t.location, hasPermission: vi.fn(async () => false) };
+    const tracker = createTracker({ location, api: t.api, queue: t.queue, logger: t.logger });
+    await tracker.resume('ev');
+    expect(t.location.start).not.toHaveBeenCalled();
+    await t.logger.flush();
+    expect(t.logs.map((l) => l.event)).toContain('gps.resume_no_permission');
   });
 });
