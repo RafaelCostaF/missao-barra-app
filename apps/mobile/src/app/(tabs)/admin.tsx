@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAppActive } from '@/hooks/useAppActive';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { type Api, type Session } from '@mb/core';
@@ -30,7 +31,9 @@ export default function AdminHome() {
     }
   }, []);
   useFocusEffect(useCallback(() => void load(), [load]));
+  const appActive = useAppActive();
   useEffect(() => {
+    if (!appActive) return; // em 2º plano os avisos chegam por useNotices
     const ch = api.subscribe('admin-home', ['alerts'], () => {
       clearTimeout(timer.current);
       timer.current = setTimeout(() => void load(), 800);
@@ -41,7 +44,7 @@ export default function AdminHome() {
       clearTimeout(timer.current);
       void supabase.removeChannel(ch);
     };
-  }, [load]);
+  }, [load, appActive]);
 
   const emergencies = alerts.filter((a) => a.type === 'emergency').length;
   // Arquivados por último.

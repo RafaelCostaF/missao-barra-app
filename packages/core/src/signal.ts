@@ -2,8 +2,11 @@ import type { Participant } from './types';
 
 export type SignalState = 'not_started' | 'tracking' | 'stale' | 'finished';
 
-/** Sem posição nova há mais que isso → "sinal desatualizado". */
-export const STALE_AFTER_MS = 2 * 60_000;
+/**
+ * Sem posição nova há mais que isso → "sinal desatualizado". O app envia 1×/min (bateria) e o
+ * Android entrega fixes em lotes: a última posição no servidor pode ter ~2 min; 3 min evita alarme falso.
+ */
+export const STALE_AFTER_MS = 3 * 60_000;
 
 export function getSignalState(
   p: Pick<Participant, 'status' | 'last_at'>,

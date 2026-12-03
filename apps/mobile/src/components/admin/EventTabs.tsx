@@ -1,4 +1,5 @@
 import { kmBR, plural } from '@/lib/fmt';
+import { useAppActive } from '@/hooks/useAppActive';
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
@@ -130,12 +131,14 @@ export function EventPeople({ sessionId, participants, checkpoints, alerts, now,
   useEffect(() => setFilter(initialFilter), [initialFilter]);
   const [q, setQ] = useState('');
   const ids = participants.map((p) => p.user_id).sort().join(',');
+  const appActive = useAppActive();
   useEffect(() => {
+    if (!appActive) return;
     const load = () => void api.report(sessionId).then(setReport).catch(() => undefined);
     load();
     const t = setInterval(load, 60_000);
     return () => clearInterval(t);
-  }, [sessionId]);
+  }, [sessionId, appActive]);
   useEffect(() => void api.contacts(ids ? ids.split(',') : []).then(setContacts).catch(() => undefined), [ids]);
   // Conversas de ajuda com mensagem sem resposta: sobem para o topo com 💬.
   const [waiting, setWaiting] = useState<Map<string, number>>(new Map());

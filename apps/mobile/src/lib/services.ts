@@ -47,8 +47,11 @@ async function batteryPct() {
   return pct;
 }
 
-/** Envia no máximo a cada 30 s (a equipe considera "sem sinal" só após 2 min). */
-const SEND_EVERY_MS = 30_000;
+/**
+ * Envia 1×/min (bateria: cada envio acorda o rádio). A equipe considera "sem sinal" após 3 min.
+ * 55 s em vez de 60: o Android entrega a cada ~60 s e um envio "adiantado" por 1 s não pode esperar mais um ciclo.
+ */
+const SEND_EVERY_MS = 55_000;
 
 export const queue = createPositionQueue(
   AsyncStorage,

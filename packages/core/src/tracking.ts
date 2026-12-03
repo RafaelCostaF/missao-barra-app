@@ -139,22 +139,28 @@ export function createTracker(deps: { location: LocationProvider; api: TrackingA
       if (online) await Promise.all([queue.flush(true), logger.flush()]);
     },
 
-    /** Finaliza a participação: para o GPS, envia o que falta e avisa o servidor. */
-    async finish() {
-      const sessionId = await queue.activeSession();
+    /**
+     * Finaliza a participação: para o GPS, envia o que falta e avisa o servidor.
+     * `sessionId` cobre o app reaberto (fila vazia) com o servidor ainda "em percurso".
+     * Sem internet: lança o erro e MANTÉM a fila (posições não se perdem e dá para tentar de novo).
+     */
+    async finish(sessionIdHint?: string) {
+      const sessionId = (await queue.activeSession()) ?? sessionIdHint ?? null;
       finishedId = sessionId;
       await location.stop();
       if (!sessionId) return set('finished');
+      if (!(await queue.activeSession())) await queue.reset(sessionId);
       await queue.flush(true);
       try {
         await logger.timed('api.finish', () => api.finish(sessionId));
-      } finally {
-        const { pending } = await queue.state();
-        await logger.info('session.end', { session_id: sessionId, unsent: pending });
-        await queue.reset(null);
-        await logger.flush();
-        set('finished');
+      } catch (e) {
+        if (!ENDED_BY_SERVER.test(e instanceof Error ? e.message : String(e))) throw e; // fila fica; tentar de novo
       }
+      const { pending } = await queue.state();
+      await logger.info('session.end', { session_id: sessionId, unsent: pending });
+      await queue.reset(null);
+      await logger.flush();
+      set('finished');
     },
   };
 }

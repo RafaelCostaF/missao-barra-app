@@ -1,7 +1,7 @@
 # Produção — checklist para prova real
 
 ## Antes do build (uma vez)
-1. **Banco na nuvem**: aplicar migrations pendentes (0012 `my_track`, 0013 envio idempotente):
+1. **Banco na nuvem**: aplicar migrations pendentes (0012 `my_track`, 0013 envio idempotente, 0014 privacidade dos alertas, 0015 "sem sinal" fecha sozinho):
    `npx supabase@2.121.0 db push` (no seu terminal). O app funciona com ou sem 0013; com ela, lote reenviado não duplica distância.
 2. **Mapa no Android**: sem `GOOGLE_MAPS_API_KEY` o Android mostra lista em vez de mapa.
    Google Cloud → ativar *Maps SDK for Android* → criar chave restrita ao pacote `br.missaobarra.app` + SHA-1 do EAS
@@ -23,10 +23,13 @@
 ## Bateria (prova de ~10 h)
 O app já faz:
 - GPS ~10 m de precisão, 1 ponto a cada 20 s (Android) / 10 m (iOS); quem para continua visível.
-- Envio agrupado: no máximo 1 a cada 30 s (antes: 1 por ponto). Ajuda/emergência enviam a posição na hora.
-- Bateria ≤ 20% (fora da tomada): modo econômico automático (45 s, precisão ~100 m); volta com ≥ 30%.
+- Envio agrupado: 1×/min (antes: 1 por ponto). Ajuda/emergência enviam a posição na hora. "Sem sinal" no painel após 3 min; alerta após 10 min.
+- Bateria ≤ 20% (fora da tomada): modo econômico automático (1 ponto/min, precisão ~100 m; no Android a troca acontece quando o app é aberto); volta com ≥ 30%.
 - Tela bloqueada: sem recargas da tela, bússola, relógio nem renovação de login em segundo plano.
 - Corredores não recebem pelo Realtime as posições de todo mundo (só a organização); outros corredores por consulta a cada 30 s.
+- Alertas (ajuda, emergência, sem sinal) chegam só à organização; em corrida entre amigos, aos amigos.
+- Finalizar sem internet: GPS desliga, posições ficam guardadas, tocar Finalizar de novo com sinal.
+- Emergência sem internet: o app oferece ligar 192/193.
 - Reabrir o app durante o percurso religa o GPS sozinho.
 
 Orientar participantes (briefing/WhatsApp):

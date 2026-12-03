@@ -1,7 +1,7 @@
 // Ligações globais: task de GPS, rede, erros não tratados e flush de logs.
 import { AppState } from 'react-native';
 import * as Network from 'expo-network';
-import { defineLocationTask } from './location';
+import { applyPowerMode, defineLocationTask } from './location';
 import { logger, supabase, tracker } from './services';
 
 defineLocationTask(tracker.onFixes, tracker.onLocationError, (low) => logger.info('gps.power_mode', { low }));
@@ -17,7 +17,10 @@ Network.addNetworkStateListener((s) => {
 // em 2º plano o timer acordava o app à toa; cada requisição renova o token se expirou.
 if (AppState.currentState === 'active') supabase.auth.startAutoRefresh();
 AppState.addEventListener('change', (s) => {
-  if (s === 'active') supabase.auth.startAutoRefresh();
+  if (s === 'active') {
+    supabase.auth.startAutoRefresh();
+    void applyPowerMode().catch((e) => logger.error('gps.power_mode', e)); // troca pendente (Android)
+  }
   else supabase.auth.stopAutoRefresh();
   if (s === 'background') void logger.flush();
 });

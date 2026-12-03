@@ -1,7 +1,7 @@
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { toFix, type Fix, type LocationProvider } from '@mb/core';
 
 /** Expo Go não suporta localização em 2º plano: usa GPS em 1º plano (app aberto). */
@@ -40,24 +40,30 @@ const OPTIONS: Location.LocationTaskOptions = {
 const LOW_POWER: Location.LocationTaskOptions = {
   ...OPTIONS,
   accuracy: Location.Accuracy.Balanced,
-  // Posição no servidor fica no máximo ~90 s velha (abaixo dos 2 min de "sem sinal").
-  timeInterval: 45_000,
+  // 1 fix/min, entregue junto com o envio de 1×/min: posição no servidor fica < 3 min ("sem sinal").
+  timeInterval: 60_000,
   distanceInterval: ios ? 25 : 0,
-  deferredUpdatesInterval: 45_000,
+  deferredUpdatesInterval: 60_000,
 };
 
-let lowPower = false;
-const options = () => (lowPower ? LOW_POWER : OPTIONS);
+/** Modo desejado (pela bateria) e o que está de fato aplicado no GPS. */
+let wantLow = false;
+let appliedLow = false;
+const options = () => (wantLow ? LOW_POWER : OPTIONS);
 
 async function startUpdates() {
+  const low = wantLow;
   const o = options();
-  if (backgroundSupported) return Location.startLocationUpdatesAsync(LOCATION_TASK, o);
-  foregroundWatch?.remove();
-  foregroundWatch = await Location.watchPositionAsync(
-    { accuracy: o.accuracy, timeInterval: o.timeInterval, distanceInterval: o.distanceInterval },
-    (l) => void handlers?.onFixes([toFix(l)]),
-    (reason) => void handlers?.onError(new Error(reason)),
-  );
+  if (backgroundSupported) await Location.startLocationUpdatesAsync(LOCATION_TASK, o);
+  else {
+    foregroundWatch?.remove();
+    foregroundWatch = await Location.watchPositionAsync(
+      { accuracy: o.accuracy, timeInterval: o.timeInterval, distanceInterval: o.distanceInterval },
+      (l) => void handlers?.onFixes([toFix(l)]),
+      (reason) => void handlers?.onError(new Error(reason)),
+    );
+  }
+  appliedLow = low;
 }
 
 async function isRunning() {
@@ -65,16 +71,26 @@ async function isRunning() {
 }
 
 /**
+ * Aplica o modo desejado se ainda não está aplicado. O Android NÃO deixa reiniciar o serviço de
+ * localização com o app em 2º plano (ForegroundServiceStartNotAllowedException): lá a troca fica
+ * pendente até o app voltar à tela (bootstrap chama isto no AppState "active"). iOS troca na hora.
+ */
+export async function applyPowerMode() {
+  if (wantLow === appliedLow) return;
+  if (Platform.OS === 'android' && AppState.currentState !== 'active') return;
+  if (!(await isRunning())) return;
+  await startUpdates();
+  await handlers?.onPowerMode?.(appliedLow);
+}
+
+/**
  * Chamado a cada envio com a bateria atual. Entra no modo econômico com ≤ 20% (fora da tomada)
- * e só volta com ≥ 30% (evita ficar alternando). Reinicia o GPS com as novas opções.
+ * e só volta com ≥ 30% (evita ficar alternando).
  */
 export async function adaptToBattery(pct: number | null, charging: boolean) {
   if (pct === null) return;
-  const next = charging ? false : lowPower ? pct < 30 : pct <= 20;
-  if (next === lowPower) return;
-  lowPower = next;
-  if (await isRunning()) await startUpdates();
-  await handlers?.onPowerMode?.(next);
+  wantLow = charging ? false : wantLow ? pct < 30 : pct <= 20;
+  await applyPowerMode();
 }
 
 export const expoLocation: LocationProvider = {

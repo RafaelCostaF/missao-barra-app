@@ -78,6 +78,10 @@ describe('notificações em tempo real', () => {
     const adminL = await listen(admin.api, `a-${run}`, ['alerts', 'participants'], admin.id);
     const intruso = await user('intruso');
     const intrusoL = await listen(intruso.api, `i-${run}`, ['alerts'], intruso.id);
+    // Outro corredor do MESMO evento também não recebe o alerta de ana (só a organização).
+    const colega = await user('colega');
+    await colega.api.joinEvent(ev);
+    const colegaL = await listen(colega.api, `c-${run}`, ['alerts'], colega.id);
     await ana.api.joinEvent(ev);
     await ana.api.startTracking(ev);
     await adminL.next((c) => c.table === 'participants' && c.new.status === 'tracking');
@@ -85,6 +89,7 @@ describe('notificações em tempo real', () => {
     const al = await adminL.next((c) => c.table === 'alerts');
     expect(toNotice(al, admin.id, () => 'ana')).toMatchObject({ title: 'EMERGÊNCIA', urgent: true });
     await expect(intrusoL.next((c) => c.table === 'alerts', 2500)).rejects.toThrow(/sem evento/);
+    await expect(colegaL.next((c) => c.table === 'alerts', 2500)).rejects.toThrow(/sem evento/);
   });
 
   it('Realtime não vaza coordenadas brutas (o app recarrega pela view filtrada)', async () => {

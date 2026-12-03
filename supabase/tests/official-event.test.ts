@@ -99,10 +99,31 @@ describe('evento oficial', () => {
     await expect(as(ana, (q) => q(`insert into alerts (session_id, user_id, type) values ($1, $2, 'help')`, [ev, ana]))).rejects.toThrow();
   });
 
+  it('alerta de um participante não chega aos outros participantes do evento oficial', async () => {
+    expect(await as(bia, (q) => q(`select * from alerts where session_id = $1`, [ev]))).toHaveLength(0);
+    expect(await as(ana, (q) => q(`select type from alerts where session_id = $1`, [ev]))).toEqual([{ type: 'emergency' }]);
+  });
+
+  it('quem iniciou e nunca enviou posição também gera "sem sinal"', async () => {
+    const caio = await signUp('caio');
+    await as(caio, (q) => q(`insert into participants (session_id, user_id) values ($1, $2)`, [ev, caio]));
+    await as(caio, (q) => q(`update participants set status = 'tracking', sharing = true where session_id = $1 and user_id = $2`, [ev, caio]));
+    await sys(`update participant_events set at = now() - interval '15 minutes' where session_id = $1 and user_id = $2`, [ev, caio]);
+    await sys(`select flag_lost_signals()`);
+    const rows = await as(admin, (q) => q(`select user_id from alerts where session_id = $1 and type = 'signal_lost'`, [ev]));
+    expect(rows.map((r) => r.user_id)).toContain(caio);
+    await sys(`update participants set status = 'finished' where session_id = $1 and user_id = $2`, [ev, caio]);
+    await sys(`delete from alerts where session_id = $1 and user_id = $2`, [ev, caio]);
+  });
+
   it('perda prolongada de sinal gera um único alerta', async () => {
     await as(bia, (q) => q(`select push_positions($1, $2, 0)`, [ev, JSON.stringify([fix(0, 15 * 60)])]));
     expect((await sys(`select flag_lost_signals() n`))[0].n).toBe(1);
     expect((await sys(`select flag_lost_signals() n`))[0].n).toBe(0);
+    // Posição voltou: o alerta fecha sozinho.
+    await as(bia, (q) => q(`select push_positions($1, $2, 0)`, [ev, JSON.stringify([fix(10, 0)])]));
+    const open = await as(admin, (q) => q(`select 1 from alerts where session_id = $1 and user_id = $2 and type = 'signal_lost' and resolved_at is null`, [ev, bia]));
+    expect(open).toHaveLength(0);
     await expect(as(ana, (q) => q(`select flag_lost_signals()`))).rejects.toThrow(/permission denied/);
   });
 

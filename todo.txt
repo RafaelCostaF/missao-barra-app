@@ -1,0 +1,5 @@
+What you need to do before building (full list in docs/PRODUCAO.md):
+1. Run npx supabase@2.121.0 db push to apply migrations 0012 and 0013. The app works without them, but 0013 is the duplicate fix.
+2. Create a Google Maps API key for Android. Without it, Android shows a list instead of the map. The mobile maps SDK has no usage charge, but Google requires a billing account.
+3. Set up an Apple Developer account (US$ 99/year) and a Google Play account (US$ 25, once). Both stores also need a public privacy policy page and a short video of the background-location flow.
+4. Build: run npx eas-cli build -p android --profile preview for a test APK, then npx eas-cli build -p all --profile production for the stores.

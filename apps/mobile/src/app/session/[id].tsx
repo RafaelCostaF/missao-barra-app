@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Animated, Easing, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -59,14 +59,15 @@ export default function SessionScreen() {
   const path = lineToPoints(session.route);
 
   /** Executa e recarrega; devolve false (e avisa) se falhou. */
-  async function act(name: string, fn: () => Promise<unknown>) {
+  async function act(name: string, fn: () => Promise<unknown>, onError?: () => void) {
     setBusy(true);
     try {
       await logger.timed(name, fn, { session_id: id });
       await reload();
       return true;
     } catch {
-      Alert.alert('Algo deu errado', 'Tente de novo. Se continuar, avise a organização.');
+      if (onError) onError();
+      else Alert.alert('Algo deu errado', 'Tente de novo. Se continuar, avise a organização.');
       return false;
     } finally {
       setBusy(false);
@@ -106,18 +107,31 @@ export default function SessionScreen() {
   // Emergência: segurar 1 s substitui a caixa de confirmação (mais rápido e sem toque acidental).
   async function raiseEmergency() {
     setHoldHint(false);
-    if (!(await act('alert.emergency', () => raiseWithPosition('emergency')))) return;
+    // Sem internet o pedido não chega: oferece ligar direto (ligação funciona sem dados).
+    if (!(await act('alert.emergency', () => raiseWithPosition('emergency'), () => Alert.alert(
+      'Emergência NÃO enviada',
+      'Sem conexão com a internet. Ligue agora para o socorro:',
+      [
+        { text: 'SAMU 192', style: 'destructive', onPress: () => void Linking.openURL('tel:192') },
+        { text: 'Bombeiros 193', onPress: () => void Linking.openURL('tel:193') },
+        { text: 'Tentar de novo', onPress: () => void raiseEmergency() },
+      ],
+    )))) return;
     Alert.alert('Emergência enviada', 'A equipe de apoio recebeu seu pedido e sua última localização. Em risco de vida, ligue 192 (SAMU) ou 193.');
   }
 
   function finish() {
     Alert.alert('Finalizar participação?', 'Sua localização deixará de ser compartilhada.', [
       { text: 'Continuar', style: 'cancel' },
-      { text: 'Finalizar', onPress: () => act('session.finish', () => tracker.finish()) },
+      { text: 'Finalizar', onPress: () => act('session.finish', () => tracker.finish(id), () => Alert.alert(
+        'Sem internet',
+        'O GPS foi desligado e suas posições ficaram guardadas no celular. Toque em Finalizar de novo quando tiver sinal para avisar a organização.',
+      )) },
     ]);
   }
 
-  const otherAlerts = openAlerts.filter((a) => a.user_id !== me && (a.type === 'help' || a.type === 'emergency'))
+  // Só em corrida entre amigos. Evento oficial: pedidos vão só à organização (o banco também não entrega).
+  const otherAlerts = openAlerts.filter((a) => !official && a.user_id !== me && (a.type === 'help' || a.type === 'emergency'))
     .map((a) => `${participants.find((p) => p.user_id === a.user_id)?.display_name ?? 'Alguém'} ${a.type === 'emergency' ? 'acionou emergência' : 'pediu ajuda'} às ${new Date(a.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`);
 
   // Cabeçalho: "Percurso" com o nome do evento como subtítulo; o selo de sinal explica o monitoramento.
@@ -210,7 +224,7 @@ export default function SessionScreen() {
               <View style={st.card}>
                 <Body>
                   Ao iniciar, sua localização será enviada {official ? 'à equipe de apoio da Missão Barra e aparecerá para os outros participantes do evento (para ver quem corre perto)' : 'aos amigos que aceitaram esta corrida'} a cada
-                  ~20 segundos até você tocar em Finalizar.
+                  ~1 minuto até você tocar em Finalizar. Pedidos de ajuda vão {official ? 'só para a organização' : 'para os amigos da corrida'}.
                 </Body>
                 <Body muted small>O app não substitui equipe médica nem garante resgate.</Body>
                 <Button icon="shield-checkmark-outline" label="Entendi, quero compartilhar" onPress={() => setConsent(true)} />
@@ -223,7 +237,7 @@ export default function SessionScreen() {
 
         {!official && isOwner && session.status === 'live' && (
           <Button variant="secondary" label="Encerrar para todos" onPress={() => act('race.end', async () => {
-            if (tracking) await tracker.finish();
+            if (tracking) await tracker.finish(id);
             await api.setStatus(id, 'ended');
           })} />
         )}

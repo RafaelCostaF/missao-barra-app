@@ -35,6 +35,7 @@ function setup(opts: { permission?: PermissionResult; minIntervalMs?: number } =
       server.tracking.add(id);
     }),
     finish: vi.fn(async (id: string) => {
+      if (!online) return offline();
       server.tracking.delete(id);
       server.finished.add(id);
     }),
@@ -158,7 +159,7 @@ describe('encerrado pelo servidor', () => {
 
 describe('bateria (prova de 10 h)', () => {
   it('agrupa envios: no máximo 1 por intervalo, sem perder nenhum fix', async () => {
-    const t = setup({ minIntervalMs: 30_000 });
+    const t = setup({ minIntervalMs: 55_000 });
     await t.tracker.start('ev');
     // 10 h correndo/caminhando com um fix a cada 7 s (iOS entrega por distância).
     const fixes = walk({ seconds: 10 * 3600, everyS: 7, noiseM: 3 });
@@ -168,10 +169,10 @@ describe('bateria (prova de 10 h)', () => {
     }
     await t.tracker.finish();
     expect(t.server.fixes).toHaveLength(fixes.length);
-    // Sem agrupar seriam ~5100 envios; com 30 s, ~1200.
-    expect(t.push.mock.calls.length).toBeLessThanOrEqual(10 * 3600 / 28 + 2);
+    // Sem agrupar seriam ~5100 envios; 1×/min, ~600.
+    expect(t.push.mock.calls.length).toBeLessThanOrEqual(10 * 3600 / 56 + 2);
     // Logs saíram durante o percurso (a cada ~10 min), não só no fim.
-    expect(t.logs.filter((l) => l.event === 'positions.push').length).toBeGreaterThan(1000);
+    expect(t.logs.filter((l) => l.event === 'positions.push').length).toBeGreaterThan(550);
   });
 
   it('o primeiro fix vai na hora e sync() envia sem esperar o intervalo', async () => {
@@ -234,5 +235,33 @@ describe('reabrir o app durante o percurso', () => {
     expect(t.location.start).not.toHaveBeenCalled();
     await t.logger.flush();
     expect(t.logs.map((l) => l.event)).toContain('gps.resume_no_permission');
+  });
+});
+
+describe('finalizar sem internet', () => {
+  it('não perde posições e dá para finalizar de novo quando a rede volta', async () => {
+    const t = setup();
+    await t.tracker.start('ev');
+    await t.tracker.onFixes(walk({ seconds: 20 }));
+    t.setOnline(false);
+    await t.tracker.onFixes(walk({ seconds: 60, everyS: 20 }).slice(1));
+    const pending = (await t.queue.state()).pending;
+    await expect(t.tracker.finish()).rejects.toThrow();
+    expect(t.location.stop).toHaveBeenCalled(); // GPS desligado mesmo assim
+    expect((await t.queue.state()).pending).toBe(pending); // nada perdido
+    t.setOnline(true);
+    await t.tracker.finish();
+    expect(t.server.finished.has('ev')).toBe(true);
+    expect((await t.queue.state()).pending).toBe(0);
+    expect(t.tracker.state).toBe('finished');
+  });
+
+  it('app reaberto (fila vazia) com servidor em percurso: finalizar avisa o servidor', async () => {
+    const t = setup();
+    await t.tracker.start('ev');
+    await t.queue.reset(null); // memória/fila perdidas
+    const fresh = createTracker({ location: t.location, api: t.api, queue: t.queue, logger: t.logger });
+    await fresh.finish('ev');
+    expect(t.server.finished.has('ev')).toBe(true);
   });
 });
