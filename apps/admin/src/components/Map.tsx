@@ -86,7 +86,7 @@ export function Map(props: {
     <div className="map-wrap">
       <MapContainer className="map" center={SALVADOR} zoom={12}>
         <Grab onMap={setMap} />
-        <TileLayer attribution="&copy; OpenStreetMap" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+        <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" maxZoom={19} />
         <ClickHandler onClick={props.onClick} />
         {(props.path?.length ?? checkpoints.length) > 1 && <Polyline positions={(props.path ?? checkpoints).map((c) => [c.lat, c.lng])} pathOptions={{ color: '#d94f16', weight: 4 }} />}
         {checkpoints.map((c, i) => (

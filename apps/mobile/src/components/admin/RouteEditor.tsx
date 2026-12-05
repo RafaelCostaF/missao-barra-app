@@ -1,7 +1,7 @@
 import { plural } from '@/lib/fmt';
 import { useEffect, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
-import MapView, { Marker, Polyline } from 'react-native-maps';
+import MapView, { Marker, Polyline } from '@/lib/maps';
 import * as Location from 'expo-location';
 import { snapRoute, type Checkpoint, type CheckpointKind } from '@mb/core';
 import { Body, Button, Input } from '@/components/ui';

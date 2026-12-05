@@ -6,6 +6,7 @@ import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router
 import { getSignalState, lineToPoints, OfflineError, profileMissing, type LiveParticipant, type TrackerState } from '@mb/core';
 import * as Location from 'expo-location';
 import { useMe } from '@/hooks/useMe';
+import { prefetchRouteArea } from '@/lib/maps/offline';
 import { Body, Button, FadeIn, Screen, StatusDot } from '@/components/ui';
 import { c, font, radius, shadow } from '@/theme';
 import { LiveMap } from '@/components/LiveMap';
@@ -54,6 +55,18 @@ export default function SessionScreen() {
   useEffect(() => {
     if (pendingFinish) void tracker.finish(id).then(() => reload()).catch(() => undefined);
   }, [pendingFinish, id, reload]);
+
+  // Guarda o mapa da região do percurso no celular (Android) antes da largada: funciona sem sinal depois.
+  // Chave = cantos do percurso (barato a cada render; muda só se o percurso mudar).
+  const routePts = session && ['published', 'live'].includes(session.status) && checkpoints.length
+    ? [...checkpoints.map((cp) => ({ lat: cp.lat, lng: cp.lng })), ...(session.route?.coordinates ?? []).map(([lng, lat]) => ({ lat, lng }))] : [];
+  const routeKey = routePts.length
+    ? [Math.min(...routePts.map((p) => p.lat)), Math.min(...routePts.map((p) => p.lng)), Math.max(...routePts.map((p) => p.lat)), Math.max(...routePts.map((p) => p.lng))].map((v) => v.toFixed(3)).join(',') : '';
+  useEffect(() => {
+    if (!routeKey) return;
+    const [s, w, n, e] = routeKey.split(',').map(Number);
+    void prefetchRouteArea(id, [{ lat: s, lng: w }, { lat: n, lng: e }]);
+  }, [routeKey, id]);
 
   if (!session) return <Screen><Body muted>Carregando percurso…</Body></Screen>;
 

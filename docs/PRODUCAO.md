@@ -3,10 +3,11 @@
 ## Antes do build (uma vez)
 1. **Banco na nuvem**: aplicar migrations pendentes (0012 `my_track`, 0013 envio idempotente, 0014 privacidade dos alertas, 0015 "sem sinal" fecha sozinho, 0016 largada/chegada com hora do toque):
    `npx supabase@2.121.0 db push` (no seu terminal). O app funciona com ou sem 0013; com ela, lote reenviado não duplica distância.
-2. **Mapa no Android**: sem `GOOGLE_MAPS_API_KEY` o Android mostra lista em vez de mapa.
-   Google Cloud → ativar *Maps SDK for Android* → criar chave restrita ao pacote `br.missaobarra.app` + SHA-1 do EAS
-   (`npx eas-cli credentials -p android`). O SDK de mapas para celular não tem cobrança por uso, mas o Google exige conta de faturamento.
-   Depois: `npx eas-cli env:create --environment production --name GOOGLE_MAPS_API_KEY --value … --visibility sensitive`.
+2. **Mapas (gratuitos, sem chave)**: iPhone usa Apple Maps; Android usa MapLibre + OpenStreetMap (OpenFreeMap).
+   O mapa do Android só aparece no app instalado (APK/loja) — no Expo Go o Android mostra a lista. Testar mapas no Android com
+   `npx eas-cli build -p android --profile preview`. Ao abrir um evento publicado/ao vivo, o Android guarda o mapa da região
+   do percurso no celular (poucos MB) e ele funciona sem sinal. Trocar de provedor de mapa = mudar a URL em
+   `apps/mobile/src/lib/maps/style.ts`.
 3. **Contas de loja**: Apple Developer (US$ 99/ano) e Google Play Console (US$ 25, uma vez).
 
 ## Build e envio (em `apps/mobile`)

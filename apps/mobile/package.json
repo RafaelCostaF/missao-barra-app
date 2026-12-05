@@ -6,6 +6,7 @@
     "@expo-google-fonts/archivo-black": "^0.4.1",
     "@expo-google-fonts/inter": "^0.4.2",
     "@expo/vector-icons": "^15.0.2",
+    "@maplibre/maplibre-react-native": "^11.5.2",
     "@mb/core": "*",
     "@mb/ui-tokens": "*",
     "@react-native-async-storage/async-storage": "2.2.0",
@@ -56,5 +57,14 @@
     "typecheck": "tsc --noEmit",
     "lint": "expo lint"
   },
-  "private": true
+  "private": true,
+  "expo": {
+    "autolinking": {
+      "ios": {
+        "exclude": [
+          "@maplibre/maplibre-react-native"
+        ]
+      }
+    }
+  }
 }

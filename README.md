@@ -44,7 +44,7 @@ App no emulador: `apps/mobile/.env` com `EXPO_PUBLIC_SUPABASE_URL=http://10.0.2.
 ```bash
 export JAVA_HOME=<JDK 17> ANDROID_HOME=~/Android/Sdk
 cd apps/mobile && npx expo run:android         # development build (GPS em 2º plano não funciona no Expo Go)
-GOOGLE_MAPS_API_KEY=… npx expo run:android     # com mapa; sem a chave o app mostra a lista de posições
+npx expo run:android     # mapa gratuito (MapLibre + OpenStreetMap), sem chave
 ```
 
 ## O que os testes cobrem

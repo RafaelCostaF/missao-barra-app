@@ -2,14 +2,15 @@ import { kmBR } from '@/lib/fmt';
 import { useEffect, useRef } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Constants from 'expo-constants';
-import MapView, { Marker, Polyline, type MapMarker } from 'react-native-maps';
+import MapView, { Marker, Polyline, usesMapLibre, type MapMarker, type MapViewRef } from '@/lib/maps';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { getSignalState, SIGNAL_LABEL, type Checkpoint, type LiveParticipant } from '@mb/core';
 import { Body } from '@/components/ui';
 import { c, font, radius, shadow, signalColor } from '@/theme';
 
 /** Android sem chave do Google Maps derruba o app ao abrir o mapa. */
-export const mapAvailable = Platform.OS !== 'android' || Boolean(Constants.expoConfig?.extra?.hasMapsKey);
+/** Android: mapa gratuito (MapLibre/OpenStreetMap) no app instalado; no Expo Go só com chave do Google, senão lista. */
+export const mapAvailable = Platform.OS !== 'android' || usesMapLibre || Boolean(Constants.expoConfig?.extra?.hasMapsKey);
 
 export const SALVADOR = { latitude: -12.985, longitude: -38.44, latitudeDelta: 0.15, longitudeDelta: 0.2 };
 const PAD = { top: 48, right: 48, bottom: 48, left: 48 };
@@ -25,7 +26,7 @@ export function LiveMap({ participants, checkpoints, now, focus, highlight, onSe
   path?: { lat: number; lng: number }[] | null;
   focus?: string | null; highlight?: Set<string>; onSelect?: (userId: string) => void;
 }) {
-  const map = useRef<MapView>(null);
+  const map = useRef<MapViewRef>(null);
   const markers = useRef(new Map<string, MapMarker>());
   const fitted = useRef(false);
   const positioned = participants.filter((p) => p.last_lat != null && p.last_lng != null);

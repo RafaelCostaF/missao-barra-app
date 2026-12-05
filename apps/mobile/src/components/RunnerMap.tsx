@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import MapView, { Marker, Polyline } from 'react-native-maps';
+import MapView, { Marker, Polyline, type MapViewRef } from '@/lib/maps';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { haversine, type Checkpoint, type Point } from '@mb/core';
 import { mapAvailable, SALVADOR } from '@/components/LiveMap';
@@ -49,7 +49,7 @@ export function RunnerMap({ path, checkpoints, target, ahead, aheadStraight, oth
   onDevice: (p: Point) => void;
   insets: { top: number; bottom: number };
 }) {
-  const map = useRef<MapView>(null);
+  const map = useRef<MapViewRef>(null);
   const sent = useRef(0);
   const [puck, setPuck] = useState<Point | null>(null);
   const [labelsReady, setLabelsReady] = useState(false);
